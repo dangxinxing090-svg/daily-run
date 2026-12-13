@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'data/backup_service.dart';
@@ -19,6 +20,7 @@ import 'widgets/terrain.dart';
 
 Color _c(int v) => Color(v);
 
+const _activityLabel = '运动';
 const List<String> _weekCn = ['一', '二', '三', '四', '五', '六', '日'];
 
 String _clock(Duration d) {
@@ -63,7 +65,9 @@ class RunApp extends StatelessWidget {
 }
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key});
+  final GallerySaver? gallery;
+
+  const AppShell({super.key, this.gallery});
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -74,7 +78,7 @@ enum _RunLocationStatus { acquiring, ready, weak }
 class _AppShellState extends State<AppShell> {
   final PersistentRepository _repo =
       PersistentRepository(createPersistenceStore());
-  final GallerySaver _gallery = createGallerySaver();
+  late final GallerySaver _gallery = widget.gallery ?? createGallerySaver();
   late final DataBackupService _backup;
   final LocationSource _location = createLocationSource();
   StreamSubscription<TrackFix>? _fixSub;
@@ -97,11 +101,13 @@ class _AppShellState extends State<AppShell> {
   _RunLocationStatus _locationStatus = _RunLocationStatus.acquiring;
   bool _checkingLocation = false;
   int _tick = 0;
+  /// 已经响过提示音的公里数，避免同一公里重复响。
+  int _lastKm = 0;
   DateTime _simulated = DateTime.now().subtract(const Duration(minutes: 31));
   WorkoutSession? _finished;
   bool _paused = false;
   bool _starting = false;
-  bool _openingRun = false;
+  bool _savingImage = false;
   int _tab = 0;
   String? _deletingId;
 
@@ -231,6 +237,7 @@ class _AppShellState extends State<AppShell> {
       ts: fix.ts,
       accuracyMeters: fix.accuracyMeters,
       speedMps: fix.speedMps,
+      speedAccuracyMps: fix.speedAccuracyMps,
       heartRateBpm: fix.heartRateBpm,
     );
     if (!accepted) {
@@ -240,22 +247,23 @@ class _AppShellState extends State<AppShell> {
     if (_location.isSimulated) _simulated = fix.ts;
     _lastFixAt = DateTime.now();
     _locationStatus = _RunLocationStatus.ready;
-    if (fix.speedMps != null && fix.speedMps! > 0) {
-      _speedKmh = fix.speedMps! * 3.6;
-    } else {
-      // 有些手机定位不给速度字段，用最近两点的位移自己算。
-      final pts = _tracker!.points;
-      if (pts.length >= 2) {
-        final a = pts[pts.length - 2];
-        final b = pts.last;
-        final dt = b.ts.difference(a.ts).inMilliseconds / 1000.0;
-        final d = haversineMeters(a.lat, a.lng, b.lat, b.lng);
-        if (dt > 0 && d > 0) _speedKmh = d / dt * 3.6;
-      }
-    }
+    final speed = fix.speedMps;
+    final mps = speed != null &&
+            speed >= 0 &&
+            speed <= TrackingManager.maxPlausibleSpeedMps
+        ? speed
+        : _tracker!.confirmedSpeedMps;
+    _speedKmh = mps == null ? null : mps * 3.6;
     if (fix.heartRateBpm != null) _heartRate = fix.heartRateBpm!;
     _elapsed = _tracker!.elapsed(_trackerNow);
     _pace = _tracker!.currentPaceSecPerKm();
+
+    // 跨过整公里时给一声提示，跑动中不用一直看屏幕。
+    final km = _tracker!.distanceMeters ~/ 1000;
+    if (km > _lastKm) {
+      _lastKm = km;
+      if (km > 0) SoundService.instance.play(AppSound.kilometer, volume: 0.75);
+    }
   }
 
   /// 定位流没有按时给点时，用单次定位兜底，避免真机上只有时间在走。
@@ -410,12 +418,16 @@ class _AppShellState extends State<AppShell> {
     _tracker = TrackingManager(
       sessionId: 's-${DateTime.now().millisecondsSinceEpoch}',
       planId: _plan.id,
+      maxFixGap: _location.isSimulated
+          ? const Duration(minutes: 2)
+          : TrackingManager.fixGap,
     );
     _tracker!.start(_trackerNow);
     _finished = null;
     _paused = false;
     _heartRate = 0;
     _tick = 0;
+    _lastKm = 0;
     _speedKmh = null;
     _lastFixAt = null;
     _locationStatus = _RunLocationStatus.acquiring;
@@ -424,25 +436,23 @@ class _AppShellState extends State<AppShell> {
     }
     _attachStreams();
     if (!_location.isSimulated) _probeLocation();
-    Haptics.light();
-    SoundService.instance.play(AppSound.start);
     setState(() {
       _elapsed = Duration.zero;
       _pace = 0;
       _starting = false;
-      _openingRun = true;
-      _tab = 1;
     });
   }
 
   void _togglePause() {
-    if (_tracker == null || _finished != null) return;
+    if (_tracker == null || _tracker!.status == SessionStatus.finished) return;
     Haptics.light();
     SoundService.instance.play(AppSound.tap, volume: 0.7);
     if (_paused) {
       _tracker!.resume(_trackerNow);
       setState(() {
         _paused = false;
+        _pace = 0;
+        _speedKmh = null;
         if (!_location.isSimulated) {
           _locationStatus = _RunLocationStatus.acquiring;
         }
@@ -452,22 +462,27 @@ class _AppShellState extends State<AppShell> {
       _timer?.cancel();
       _fixSub?.cancel();
       _location.stop();
-      _tracker!.pause(_trackerNow);
+      final now = _trackerNow;
+      _tracker!.pause(now);
       _lastFixAt = null;
-      setState(() => _paused = true);
+      setState(() {
+        _paused = true;
+        _elapsed = _tracker!.elapsed(now);
+      });
     }
   }
 
   Future<void> _finish() async {
+    if (_tracker == null || _tracker!.status == SessionStatus.finished) return;
+    final buttonFeedback = Future<void>.delayed(AppMotion.actionFeedback);
     _timer?.cancel();
     _fixSub?.cancel();
     _location.stop();
-    if (_tracker == null || _tracker!.status == SessionStatus.finished) return;
-    if (_paused) {
-      _tracker!.resume(_trackerNow);
-      _paused = false;
-    }
     if (_location.isSimulated) {
+      if (_paused) {
+        _tracker!.resume(_trackerNow);
+        _paused = false;
+      }
       while (_tracker!.distanceMeters < 5210) {
         _addSimulatedPoint();
       }
@@ -475,8 +490,10 @@ class _AppShellState extends State<AppShell> {
     }
     final end = _trackerNow;
     final session = _tracker!.finish(end);
+    setState(() => _elapsed = session.elapsed);
     await _repo.saveSession(session);
     await _persistBackup();
+    await buttonFeedback;
     if (!mounted) return;
     Haptics.heavy();
     SoundService.instance.play(AppSound.finish);
@@ -505,13 +522,7 @@ class _AppShellState extends State<AppShell> {
     await _repo.deleteSession(s.id);
     await _persistBackup();
     if (!mounted) return;
-    setState(() {
-      _deletingId = null;
-      if (_finished?.id == s.id) {
-        _finished = null;
-        _tracker = null;
-      }
-    });
+    setState(() => _deletingId = null);
   }
 
   Future<void> _editTarget(BuildContext context) async {
@@ -568,28 +579,38 @@ class _AppShellState extends State<AppShell> {
         session: s,
         onSave: () {
           Navigator.pop(dialogContext);
-          _openCard(context, s);
+          _saveRecordImage(s);
         },
       ),
     );
   }
 
-  void _openCard(BuildContext context, WorkoutSession s) {
-    Navigator.of(context).push(PageRouteBuilder<void>(
-      transitionDuration: AppMotion.runTransition,
-      reverseTransitionDuration: AppMotion.runTransition,
-      pageBuilder: (_, animation, secondaryAnimation) => _CardScreen(
-        session: s,
-        dateLabel: _dateCn(s.startTime),
-        gallery: _gallery,
-      ),
-      transitionsBuilder: (_, animation, secondaryAnimation, child) {
-        return FadeTransition(
-          opacity: animation.drive(CurveTween(curve: AppMotion.standard)),
-          child: child,
-        );
-      },
-    ));
+  Future<void> _saveRecordImage(WorkoutSession session) async {
+    if (_savingImage) return;
+    setState(() => _savingImage = true);
+    final date = session.startTime;
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    var saved = false;
+    String message;
+    try {
+      final bytes = await renderShareCardPng(session, dateLabel: _dateCn(date));
+      saved =
+          await _gallery.savePng(bytes, 'daily-run-${date.year}$month$day.png');
+      message = saved
+          ? '已保存到手机相册'
+          : kIsWeb
+              ? '请在手机 App 中保存到相册'
+              : '保存失败，请重试';
+    } catch (_) {
+      message = '保存失败，请重试';
+    }
+    if (!mounted) return;
+    setState(() => _savingImage = false);
+    if (saved && _finished?.id == session.id) _returnToRecords();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _showSession(BuildContext context, WorkoutSession s) {
@@ -597,9 +618,9 @@ class _AppShellState extends State<AppShell> {
       context,
       (dialogContext) => _SessionDialog(
         session: s,
-        onCard: () {
+        onSave: () {
           Navigator.pop(dialogContext);
-          _openCard(context, s);
+          _saveRecordImage(s);
         },
         onDelete: () {
           Navigator.pop(dialogContext);
@@ -614,65 +635,65 @@ class _AppShellState extends State<AppShell> {
     if (!_ready) {
       return const Scaffold(body: _BootLoader());
     }
-    final running = _tracker != null && _finished == null;
-    final pages = <Widget>[
-      _TodayPage(
+    final result = _finished;
+    final tracker = _tracker;
+    final inWorkout = tracker != null;
+    final Widget page;
+    if (tracker != null) {
+      page = _RunningPage(
+        session: result,
+        tracker: tracker,
+        points: tracker.points,
+        elapsed: _elapsed,
+        distance: tracker.distanceMeters / 1000,
+        pace: _pace.isFinite && _pace > 0 ? _paceLabel(_pace) : null,
+        speedKmh: _speedKmh,
+        locationStatus: _locationStatus,
+        heartRate: _heartRate > 0 ? _heartRate : null,
+        paused: _paused,
+        onPause: _togglePause,
+        onFinish: _finish,
+        onResult: () => _showResult(context),
+        savingImage: _savingImage,
+        onSave: result == null ? null : () => _saveRecordImage(result),
+        onDone: _returnToRecords,
+      );
+    } else if (_tab == 0) {
+      page = _WorkoutHome(
         today: _today,
         monthKm: _monthKm,
         monthRuns: _monthRuns,
         totalKm: _totalKm,
         targetKm: _plan.targetMeters / 1000,
         todayKm: _todayKm,
-        startStatus: _starting
-            ? '等待定位授权'
-            : running
-                ? (_paused ? '已暂停，返回跑中' : '返回跑中')
-                : '',
-        onRun: _starting
-            ? null
-            : running
-                ? () => _switchTab(1)
-                : _start,
+        startStatus: _starting ? '准备开跑' : '',
+        onRun: _starting ? null : _start,
         onEditTarget: () => _editTarget(context),
-      ),
-      _RunningPage(
-        session: _finished,
-        tracker: _tracker,
-        points: _tracker?.points ?? const <TrackPoint>[],
-        elapsed: _elapsed,
-        distance: (_tracker?.distanceMeters ?? 0) / 1000,
-        pace: _pace.isFinite && _pace > 0 ? _paceLabel(_pace) : null,
-        speedKmh: _speedKmh,
-        locationStatus: _locationStatus,
-        heartRate: _heartRate > 0 ? _heartRate : null,
-        paused: _paused,
-        onStart: _start,
-        onPause: _togglePause,
-        onFinish: _finish,
-        onResult: () => _showResult(context),
-        onCard: _finished == null ? null : () => _openCard(context, _finished!),
-      ),
-      _HistoryPage(
+      );
+    } else {
+      page = _HistoryPage(
         repo: _repo,
         today: _today,
-        monthKm: _monthKm,
         onSession: (s) => _showSession(context, s),
         onDelete: (s) => _deleteSession(context, s),
         deletingId: _deletingId,
         onBackup: () => _showBackupMenu(context),
-      ),
-    ];
+      );
+    }
 
     return PopScope(
       key: const ValueKey<String>('app'),
-      canPop: !running,
-      onPopInvokedWithResult: (didPop, result) {
+      canPop: !inWorkout,
+      onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_finished != null) {
+          _returnToRecords();
+          return;
+        }
         Haptics.light();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content:
-                Text('跑步还在进行中，结束或退出跑中页再返回', style: TextStyle(fontSize: 14)),
+            content: Text('请先结束本次运动', style: TextStyle(fontSize: 14)),
             duration: Duration(seconds: 2),
           ),
         );
@@ -684,31 +705,34 @@ class _AppShellState extends State<AppShell> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 620),
               child: TweenAnimationBuilder<double>(
-                key: ValueKey<int>(_tab),
-                tween: Tween(begin: _tab == 0 ? .8 : .65, end: 1),
-                duration: _openingRun ? AppMotion.runTransition : AppMotion.tab,
+                key: ValueKey<Object>(inWorkout ? 'workout-session' : _tab),
+                tween: Tween(begin: inWorkout ? .15 : .65, end: 1),
+                duration: inWorkout ? AppMotion.runTransition : AppMotion.tab,
                 curve: Curves.easeOut,
                 builder: (_, value, child) =>
                     Opacity(opacity: value, child: child),
-                child: pages[_tab],
+                child: page,
               ),
             ),
           ),
         ),
-        bottomNavigationBar: _TabBar(
-          selected: _tab,
-          recordingHint: running ? (_paused ? '已暂停' : '正在记录') : null,
-          onChanged: _switchTab,
-        ),
+        bottomNavigationBar:
+            inWorkout ? null : _TabBar(selected: _tab, onChanged: _switchTab),
       ),
     );
   }
 
   void _switchTab(int index) {
     if (index == _tab) return;
+    setState(() => _tab = index);
+  }
+
+  void _returnToRecords() {
+    if (_finished == null || _savingImage) return;
     setState(() {
-      _openingRun = false;
-      _tab = index;
+      _tracker = null;
+      _finished = null;
+      _tab = 1;
     });
   }
 }
@@ -983,6 +1007,63 @@ class _RunnerPainter extends CustomPainter {
   bool shouldRepaint(covariant _RunnerPainter old) => old.color != color;
 }
 
+final Animatable<double> _activityFeedbackScale = TweenSequence<double>([
+  TweenSequenceItem(
+    tween: Tween(begin: 1.0, end: .88)
+        .chain(CurveTween(curve: AppMotion.standard)),
+    weight: 24,
+  ),
+  TweenSequenceItem(
+    tween: Tween(begin: .88, end: 1.055)
+        .chain(CurveTween(curve: AppMotion.emphasized)),
+    weight: 45,
+  ),
+  TweenSequenceItem(
+    tween: Tween(begin: 1.055, end: 1.0)
+        .chain(CurveTween(curve: AppMotion.standard)),
+    weight: 31,
+  ),
+]);
+
+class _ActivityPulse extends CustomPainter {
+  final double progress;
+  final Color color;
+  final bool circular;
+
+  const _ActivityPulse(this.progress, this.color, {this.circular = false});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0 || progress >= 1) return;
+
+    final expansion = AppMotion.standard.transform(progress);
+    final opacity = (1 - progress) * .76;
+    final bounds =
+        (Offset.zero & size).inflate(expansion * (circular ? 21 : 8));
+    final fill = Paint()..color = color.withValues(alpha: opacity * .20);
+    final outline = Paint()
+      ..color = color.withValues(alpha: opacity)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = circular ? 2.8 : 2;
+
+    if (circular) {
+      canvas.drawOval(bounds, fill);
+      canvas.drawOval(bounds, outline);
+    } else {
+      final ring =
+          RRect.fromRectAndRadius(bounds, Radius.circular(16 + expansion * 8));
+      canvas.drawRRect(ring, fill);
+      canvas.drawRRect(ring, outline);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ActivityPulse oldDelegate) =>
+      progress != oldDelegate.progress ||
+      color != oldDelegate.color ||
+      circular != oldDelegate.circular;
+}
+
 /// 实心圆响应按压，双环保持居中。
 class _StartButton extends StatefulWidget {
   final VoidCallback? onTap;
@@ -999,8 +1080,25 @@ class _StartButton extends StatefulWidget {
   State<_StartButton> createState() => _StartButtonState();
 }
 
-class _StartButtonState extends State<_StartButton> {
+class _StartButtonState extends State<_StartButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _feedback = AnimationController(vsync: this);
   bool _down = false;
+
+  void _tap() {
+    if (_feedback.isAnimating) return;
+    if (!AppMotion.reduce) {
+      _feedback.duration = AppMotion.startFeedback;
+      _feedback.forward(from: 0);
+    }
+    widget.onTap?.call();
+  }
+
+  @override
+  void dispose() {
+    _feedback.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1009,83 +1107,101 @@ class _StartButtonState extends State<_StartButton> {
     final duration = AppMotion.reduce
         ? Duration.zero
         : Duration(milliseconds: pressed ? 90 : 150);
-    return SizedBox.square(
-      dimension: widget.size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width: widget.size,
-            height: widget.size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFC9DFF0)),
-            ),
-          ),
-          Container(
-            width: widget.size * 202 / 226,
-            height: widget.size * 202 / 226,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              color: Color(AppPalette.accentSoft),
-            ),
-          ),
-          Semantics(
-            button: true,
-            enabled: widget.onTap != null,
-            label: widget.label,
-            child: AnimatedScale(
-              duration: duration,
-              curve: AppMotion.standard,
-              scale: pressed && !AppMotion.reduce ? 0.97 : 1,
-              child: AnimatedContainer(
-                duration: duration,
-                width: diameter,
-                height: diameter,
+    return AnimatedBuilder(
+      animation: _feedback,
+      builder: (context, child) {
+        final progress = AppMotion.reduce ? 0.0 : _feedback.value;
+        return SizedBox.square(
+          dimension: widget.size,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _ActivityPulse(progress, _c(AppPalette.accent),
+                        circular: true),
+                  ),
+                ),
+              ),
+              Container(
+                width: widget.size,
+                height: widget.size,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      _c(pressed ? 0xFF0964BB : 0xFF0A6DCA),
-                      _c(pressed ? 0xFF0C6ABB : AppPalette.accent),
-                      const Color(0xFF125EAB),
-                    ],
-                    stops: const [0, 0.68, 1],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: _c(AppPalette.accent)
-                          .withValues(alpha: pressed ? 0.10 : 0.14),
-                      blurRadius: pressed ? 8 : 18,
-                      offset: Offset(0, pressed ? 2 : 6),
-                    ),
-                  ],
+                  border: Border.all(color: const Color(0xFFC9DFF0)),
                 ),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: widget.onTap,
-                    onHighlightChanged: (pressed) {
-                      if (_down != pressed) setState(() => _down = pressed);
-                    },
-                    child: Center(
-                      child: SizedBox.square(
-                        dimension: diameter * 0.57,
-                        child: const CustomPaint(
-                          painter: _RunnerPainter(color: 0xFFFFFFFF),
+              ),
+              Container(
+                width: widget.size * 202 / 226,
+                height: widget.size * 202 / 226,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Color(AppPalette.accentSoft),
+                ),
+              ),
+              Semantics(
+                button: true,
+                enabled: widget.onTap != null,
+                label: widget.label,
+                child: Transform.scale(
+                  transformHitTests: false,
+                  scale: _feedback.isAnimating && !AppMotion.reduce
+                      ? _activityFeedbackScale.transform(progress)
+                      : pressed && !AppMotion.reduce
+                          ? .92
+                          : 1,
+                  child: AnimatedContainer(
+                    duration: duration,
+                    width: diameter,
+                    height: diameter,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          _c(pressed ? 0xFF0964BB : 0xFF0A6DCA),
+                          _c(pressed ? 0xFF0C6ABB : AppPalette.accent),
+                          const Color(0xFF125EAB),
+                        ],
+                        stops: const [0, 0.68, 1],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: _c(AppPalette.accent)
+                              .withValues(alpha: pressed ? 0.10 : 0.14),
+                          blurRadius: pressed ? 8 : 18,
+                          offset: Offset(0, pressed ? 2 : 6),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: widget.onTap == null ? null : _tap,
+                        onHighlightChanged: (pressed) {
+                          if (_down != pressed) setState(() => _down = pressed);
+                        },
+                        child: Center(
+                          child: SizedBox.square(
+                            dimension: diameter * 0.57,
+                            child: const CustomPaint(
+                              painter: _RunnerPainter(color: 0xFFFFFFFF),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -1178,6 +1294,7 @@ class _LiveMapState extends State<_LiveMap>
     _count = widget.points.length;
     if (changed &&
         widget.points.isNotEmpty &&
+        !widget.points.last.startsSegment &&
         !widget.points.last.isPauseBoundary &&
         AppMotion.decorative) {
       _grow.forward(from: 0);
@@ -1204,12 +1321,10 @@ class _LiveMapState extends State<_LiveMap>
 
 class _TabBar extends StatelessWidget {
   final int selected;
-  final String? recordingHint;
   final ValueChanged<int> onChanged;
 
   const _TabBar({
     required this.selected,
-    required this.recordingHint,
     required this.onChanged,
   });
 
@@ -1229,9 +1344,8 @@ class _TabBar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 11),
                 child: Row(
                   children: [
-                    _item(0, DailyGlyph.calendar, '今日'),
-                    _item(1, DailyGlyph.route, '跑中'),
-                    _item(2, DailyGlyph.list, '记录'),
+                    _item(0, DailyGlyph.route, _activityLabel),
+                    _item(1, DailyGlyph.list, '记录'),
                   ],
                 ),
               ),
@@ -1242,13 +1356,12 @@ class _TabBar extends StatelessWidget {
 
   Widget _item(int index, DailyGlyph icon, String label) {
     final on = selected == index;
-    final hint = index == 1 ? recordingHint : null;
     final ink = _c(on ? AppPalette.accentText : AppPalette.sand11);
     return Expanded(
       child: Semantics(
         button: true,
         selected: on,
-        label: hint == null ? label : '$label，$hint',
+        label: label,
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
@@ -1274,18 +1387,7 @@ class _TabBar extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              DailyIcon(icon, size: 18, color: ink),
-                              if (hint != null)
-                                Positioned(
-                                  right: -5,
-                                  top: 0,
-                                  child: _liveDot(6, AppPalette.performText),
-                                ),
-                            ],
-                          ),
+                          DailyIcon(icon, size: 18, color: ink),
                           const SizedBox(height: 3),
                           Text(label, style: _txt(12, on ? 600 : 500, ink)),
                         ],
@@ -1302,9 +1404,9 @@ class _TabBar extends StatelessWidget {
   }
 }
 
-/* ---------------- 今日 ---------------- */
+/* ---------------- 运动首页 ---------------- */
 
-class _TodayPage extends StatelessWidget {
+class _WorkoutHome extends StatelessWidget {
   final DateTime today;
   final double monthKm;
   final int monthRuns;
@@ -1315,7 +1417,7 @@ class _TodayPage extends StatelessWidget {
   final VoidCallback? onRun;
   final VoidCallback onEditTarget;
 
-  const _TodayPage({
+  const _WorkoutHome({
     required this.today,
     required this.monthKm,
     required this.monthRuns,
@@ -1351,7 +1453,8 @@ class _TodayPage extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
                       children: [
-                        Text('今日', style: _txt(26, 700, _c(AppPalette.sand12))),
+                        Text(_activityLabel,
+                            style: _txt(26, 700, _c(AppPalette.sand12))),
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(_dateCn(today),
@@ -1556,11 +1659,11 @@ Widget _targetCard(double targetKm, VoidCallback onEdit, {double? todayKm}) {
   );
 }
 
-/* ---------------- 跑中 ---------------- */
+/* ---------------- 运动 ---------------- */
 
 class _RunningPage extends StatelessWidget {
   final WorkoutSession? session;
-  final TrackingManager? tracker;
+  final TrackingManager tracker;
   final List<TrackPoint> points;
   final Duration elapsed;
   final double distance;
@@ -1569,11 +1672,12 @@ class _RunningPage extends StatelessWidget {
   final _RunLocationStatus locationStatus;
   final int? heartRate;
   final bool paused;
-  final VoidCallback onStart;
   final VoidCallback onPause;
   final Future<void> Function() onFinish;
   final VoidCallback onResult;
-  final VoidCallback? onCard;
+  final bool savingImage;
+  final VoidCallback? onSave;
+  final VoidCallback onDone;
 
   const _RunningPage({
     required this.session,
@@ -1586,25 +1690,22 @@ class _RunningPage extends StatelessWidget {
     required this.locationStatus,
     required this.heartRate,
     required this.paused,
-    required this.onStart,
     required this.onPause,
     required this.onFinish,
     required this.onResult,
-    required this.onCard,
+    required this.savingImage,
+    required this.onSave,
+    required this.onDone,
   });
+
+  bool get finishing =>
+      tracker.status == SessionStatus.finished && session == null;
 
   @override
   Widget build(BuildContext context) {
-    final stage = session != null
-        ? 'result'
-        : tracker == null
-            ? 'idle'
-            : 'live';
-    final child = session != null
-        ? _result(session!)
-        : tracker == null
-            ? _idle()
-            : _live(context);
+    final result = session;
+    final stage = result == null ? 'live' : 'result';
+    final child = result == null ? _live(context) : _result(result);
     return AnimatedSwitcher(
       duration: AppMotion.runTransition,
       switchInCurve: AppMotion.emphasized,
@@ -1627,36 +1728,9 @@ class _RunningPage extends StatelessWidget {
     );
   }
 
-  Widget _idle() => Container(
-        color: _c(AppPalette.sand2),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final buttonSize = (box.maxHeight * .46).clamp(140.0, 226.0);
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-              child: Column(
-                children: [
-                  _header(_pageTitle('跑中'), _pageMeta('等待开跑')),
-                  const SizedBox(height: 24),
-                  Center(child: _StartButton(onTap: onStart, size: buttonSize)),
-                  const SizedBox(height: 24),
-                  const _StatBar(cells: [
-                    _StatCell(
-                        icon: DailyGlyph.route, label: '距离', value: '0.00 km'),
-                    _StatCell(
-                        icon: DailyGlyph.clock, label: '用时', value: '00:00'),
-                    _StatCell(icon: DailyGlyph.pace, label: '配速', value: '—'),
-                  ]),
-                ],
-              ),
-            );
-          },
-        ),
-      );
-
   Widget _live(BuildContext context) {
-    final livePace = paceBuckets(points);
-    final locationText = paused
+    final livePace = tracker.paceBuckets;
+    final locationText = paused || finishing
         ? ''
         : switch (locationStatus) {
             _RunLocationStatus.acquiring => '正在定位',
@@ -1666,7 +1740,11 @@ class _RunningPage extends StatelessWidget {
     final hasLocation = locationStatus == _RunLocationStatus.ready;
     final paceValue = hasLocation ? pace : null;
     final speed = hasLocation ? speedKmh : null;
-    final statusInk = paused ? AppPalette.sand11 : AppPalette.performText;
+    final statusInk = finishing
+        ? AppPalette.red11
+        : paused
+            ? AppPalette.sand11
+            : AppPalette.performText;
 
     return LayoutBuilder(
       builder: (context, box) {
@@ -1699,7 +1777,9 @@ class _RunningPage extends StatelessWidget {
                                   const SizedBox(width: 7),
                                   Flexible(
                                     child: Text(
-                                      paused ? '已暂停' : '正在记录',
+                                      finishing
+                                          ? '正在收尾'
+                                          : (paused ? '已暂停' : '正在记录'),
                                       maxLines: 1,
                                       style: _txt(12, 600, _c(statusInk)),
                                     ),
@@ -1885,27 +1965,31 @@ class _RunningPage extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: FilledButton.icon(
+          child: _ActivityActionButton(
             style: pauseStyle,
-            onPressed: onPause,
+            onPressed: finishing ? null : onPause,
             icon: DailyIcon(paused ? DailyGlyph.route : DailyGlyph.pause,
                 size: 18),
-            label: Text(paused ? '继续' : '暂停'),
+            label: paused ? '继续' : '暂停',
+            pulse: _c(AppPalette.accent),
           ),
         ),
         const SizedBox(width: 16),
         Expanded(
-          child: FilledButton.icon(
+          child: _ActivityActionButton(
             style: FilledButton.styleFrom(
               minimumSize: const Size(0, 52),
               visualDensity: VisualDensity.standard,
               backgroundColor: _c(AppPalette.red3),
               foregroundColor: _c(AppPalette.red11),
+              disabledForegroundColor: _c(AppPalette.red11),
+              disabledBackgroundColor: _c(AppPalette.red3),
               shape: shape,
             ),
-            onPressed: onFinish,
+            onPressed: finishing ? null : onFinish,
             icon: const DailyIcon(DailyGlyph.finish, size: 18),
-            label: const Text('结束'),
+            label: finishing ? '收尾中' : '结束',
+            pulse: _c(AppPalette.red11),
           ),
         ),
       ],
@@ -1919,7 +2003,7 @@ class _RunningPage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _header(
-                _pageTitle('跑步完成'),
+                _pageTitle('运动完成'),
                 _iconLabel(DailyGlyph.check, '已保存',
                     color: AppPalette.performText, weight: 600),
               ),
@@ -1942,7 +2026,7 @@ class _RunningPage extends StatelessWidget {
                 label: '跑步轨迹',
                 image: true,
                 child: SizedBox(
-                  height: (box.maxHeight - 304).clamp(132.0, 388.0),
+                  height: (box.maxHeight - 360).clamp(132.0, 388.0),
                   child: TweenAnimationBuilder<double>(
                     tween: Tween<double>(begin: 0, end: 1),
                     duration: AppMotion.reduce
@@ -1973,21 +2057,111 @@ class _RunningPage extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               _Pill(
-                label: '预览记录图',
-                icon: DailyGlyph.share,
+                label: savingImage ? '正在生成图片' : '保存图片到手机',
+                icon: DailyGlyph.download,
                 filled: true,
-                onTap: onCard,
+                onTap: savingImage ? null : onSave,
               ),
               const SizedBox(height: 8),
-              _Pill(
-                label: '查看分段',
-                icon: DailyGlyph.list,
-                filled: false,
-                onTap: onResult,
+              Row(
+                children: [
+                  Expanded(
+                    child: _Pill(
+                      label: '查看分段',
+                      icon: DailyGlyph.list,
+                      filled: false,
+                      onTap: onResult,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _Pill(
+                      label: '返回记录',
+                      filled: false,
+                      onTap: savingImage ? null : onDone,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
+      );
+}
+
+class _ActivityActionButton extends StatefulWidget {
+  final ButtonStyle style;
+  final DailyIcon icon;
+  final String label;
+  final Color pulse;
+  final VoidCallback? onPressed;
+
+  const _ActivityActionButton({
+    required this.style,
+    required this.icon,
+    required this.label,
+    required this.pulse,
+    required this.onPressed,
+  });
+
+  @override
+  State<_ActivityActionButton> createState() => _ActivityActionButtonState();
+}
+
+class _ActivityActionButtonState extends State<_ActivityActionButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _feedback = AnimationController(vsync: this);
+  ({ButtonStyle style, DailyIcon icon, String label})? _pressedFace;
+
+  void _tap() {
+    if (_feedback.isAnimating) return;
+    if (!AppMotion.reduce) {
+      _pressedFace =
+          (style: widget.style, icon: widget.icon, label: widget.label);
+      _feedback.duration = AppMotion.actionFeedback;
+      _feedback.forward(from: 0);
+    }
+    widget.onPressed?.call();
+  }
+
+  @override
+  void dispose() {
+    _feedback.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _feedback,
+        builder: (context, child) {
+          final animating = _feedback.isAnimating && !AppMotion.reduce;
+          final progress = animating ? _feedback.value : 0.0;
+          final face = animating && progress < .62 ? _pressedFace : null;
+          return Stack(
+            fit: StackFit.passthrough,
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _ActivityPulse(progress, widget.pulse),
+                  ),
+                ),
+              ),
+              Transform.scale(
+                scale:
+                    animating ? _activityFeedbackScale.transform(progress) : 1,
+                transformHitTests: false,
+                child: FilledButton.icon(
+                  style: face?.style ?? widget.style,
+                  onPressed: widget.onPressed == null ? null : _tap,
+                  icon: face?.icon ?? widget.icon,
+                  label: Text(face?.label ?? widget.label),
+                ),
+              ),
+            ],
+          );
+        },
       );
 }
 
@@ -2036,10 +2210,9 @@ class _BackupMenu extends StatelessWidget {
 
 /* ---------------- 记录 ---------------- */
 
-class _HistoryPage extends StatelessWidget {
+class _HistoryPage extends StatefulWidget {
   final Repository repo;
   final DateTime today;
-  final double monthKm;
   final ValueChanged<WorkoutSession> onSession;
   final ValueChanged<WorkoutSession> onDelete;
   final String? deletingId;
@@ -2048,7 +2221,6 @@ class _HistoryPage extends StatelessWidget {
   const _HistoryPage({
     required this.repo,
     required this.today,
-    required this.monthKm,
     required this.onSession,
     required this.onDelete,
     required this.deletingId,
@@ -2056,22 +2228,62 @@ class _HistoryPage extends StatelessWidget {
   });
 
   @override
+  State<_HistoryPage> createState() => _HistoryPageState();
+}
+
+class _HistoryPageState extends State<_HistoryPage> {
+  final _calendar = PageController();
+  int _monthIndex = 0;
+
+  DateTime _monthAt(int index) =>
+      DateTime(widget.today.year, widget.today.month - index);
+
+  int get _monthCount => (widget.today.year - 1) * 12 + widget.today.month;
+
+  void _moveMonth(int step) {
+    final target = _monthIndex + step;
+    if (target < 0 || target >= _monthCount) return;
+    if (AppMotion.reduce) {
+      _calendar.jumpToPage(target);
+    } else {
+      _calendar.animateToPage(target,
+          duration: AppMotion.base, curve: AppMotion.standard);
+    }
+  }
+
+  @override
+  void dispose() {
+    _calendar.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final sessions = List<WorkoutSession>.from(repo.sessions)
+    final sessions = List<WorkoutSession>.from(widget.repo.sessions)
       ..sort((a, b) => b.startTime.compareTo(a.startTime));
-    final runDays = <int>{
-      for (final s in sessions)
-        if (s.startTime.year == today.year && s.startTime.month == today.month)
-          s.startTime.day,
-    };
+    final daysByMonth = <DateTime, Set<int>>{};
+    final metersByMonth = <DateTime, double>{};
+    for (final session in sessions) {
+      final date = session.startTime;
+      final month = DateTime(date.year, date.month);
+      (daysByMonth[month] ??= <int>{}).add(date.day);
+      metersByMonth.update(month, (total) => total + session.distanceMeters,
+          ifAbsent: () => session.distanceMeters);
+    }
+    final month = _monthAt(_monthIndex);
+    final monthKm = (metersByMonth[month] ?? 0) / 1000;
+    final runDays = daysByMonth[month] ?? const <int>{};
+    final textScaler = MediaQuery.textScalerOf(context);
+    final rowHeight = math.max(25.0, textScaler.scale(13) + 10);
     final narrow = MediaQuery.sizeOf(context).width <= 325;
     final inset = narrow ? 16.0 : 20.0;
+    const sectionGap = 24.0;
     return ColoredBox(
       color: _c(AppPalette.sand2),
       child: CustomScrollView(
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(inset, 14, inset, 7),
+            padding: EdgeInsets.fromLTRB(inset, 14, inset, 12),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2081,7 +2293,7 @@ class _HistoryPage extends StatelessWidget {
                     children: [
                       Text('记录', style: _txt(26, 700, _c(AppPalette.sand12))),
                       TextButton(
-                        onPressed: onBackup,
+                        onPressed: widget.onBackup,
                         style: TextButton.styleFrom(
                           foregroundColor: _c(AppPalette.accentText),
                           minimumSize: const Size(48, 48),
@@ -2092,7 +2304,7 @@ class _HistoryPage extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: sectionGap),
                   DecoratedBox(
                     decoration: _overviewCardDecoration(),
                     child: Padding(
@@ -2100,8 +2312,8 @@ class _HistoryPage extends StatelessWidget {
                       child: IntrinsicHeight(
                         child: Row(
                           children: [
-                            _overviewMetric(
-                                '本月里程', _overviewKmLabel(monthKm), 'km', narrow,
+                            _overviewMetric(_monthIndex == 0 ? '本月里程' : '当月里程',
+                                _overviewKmLabel(monthKm), 'km', narrow,
                                 emphasis: true),
                             const VerticalDivider(
                               width: 1,
@@ -2116,7 +2328,7 @@ class _HistoryPage extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: sectionGap),
                   DecoratedBox(
                     decoration: _overviewCardDecoration(),
                     child: Padding(
@@ -2124,25 +2336,68 @@ class _HistoryPage extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 8,
-                            runSpacing: 4,
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('${today.month} 月月历',
-                                  style: _txt(14, 600, _c(AppPalette.sand12))),
-                              Text('圆点标记跑步日',
-                                  style: _txt(12, 500, _c(AppPalette.sand11))),
+                              IconButton(
+                                tooltip: '上个月',
+                                onPressed: _monthIndex + 1 < _monthCount
+                                    ? () => _moveMonth(1)
+                                    : null,
+                                icon: const DailyIcon(DailyGlyph.back),
+                              ),
+                              Expanded(
+                                child: Semantics(
+                                  liveRegion: true,
+                                  header: true,
+                                  child: Text(
+                                      '${month.year} 年 ${month.month} 月',
+                                      textAlign: TextAlign.center,
+                                      style:
+                                          _txt(14, 600, _c(AppPalette.sand12))),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: '下个月',
+                                onPressed: _monthIndex > 0
+                                    ? () => _moveMonth(-1)
+                                    : null,
+                                icon: const RotatedBox(
+                                  quarterTurns: 2,
+                                  child: DailyIcon(DailyGlyph.back),
+                                ),
+                              ),
                             ],
                           ),
+                          SizedBox(
+                            height: rowHeight * 7,
+                            child: PageView.builder(
+                              controller: _calendar,
+                              allowImplicitScrolling: true,
+                              itemCount: _monthCount,
+                              onPageChanged: (index) {
+                                setState(() => _monthIndex = index);
+                              },
+                              itemBuilder: (context, index) {
+                                final date = _monthAt(index);
+                                return _MonthGrid(
+                                  month: date,
+                                  today: widget.today,
+                                  rowHeight: rowHeight,
+                                  runDays: daysByMonth[date] ?? const <int>{},
+                                );
+                              },
+                            ),
+                          ),
                           const SizedBox(height: 6),
-                          _MonthGrid(runDays: runDays, today: today),
+                          Text('圆点标记跑步日',
+                              textAlign: TextAlign.center,
+                              style: _txt(12, 500, _c(AppPalette.sand11))),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: sectionGap),
                   Text('历史记录', style: _txt(14, 600, _c(AppPalette.sand12))),
                 ],
               ),
@@ -2160,9 +2415,9 @@ class _HistoryPage extends StatelessWidget {
                         key: ValueKey(session.id),
                         child: _HistoryRow(
                           session: session,
-                          removing: session.id == deletingId,
-                          onTap: () => onSession(session),
-                          onDelete: () => onDelete(session),
+                          removing: session.id == widget.deletingId,
+                          onTap: () => widget.onSession(session),
+                          onDelete: () => widget.onDelete(session),
                         ),
                       );
                     },
@@ -2189,7 +2444,7 @@ Widget _emptyState() => Padding(
           const SizedBox(height: 12),
           Text('还没有跑步记录', style: _txt(14, 600, _c(AppPalette.sand11))),
           const SizedBox(height: 4),
-          Text('回今日页点一下开跑，第一条记录就出现在这里',
+          Text('回运动页开跑，第一条记录就会出现在这里',
               textAlign: TextAlign.center,
               style: _txt(12, 400, _c(AppPalette.sand11))),
         ],
@@ -2223,7 +2478,7 @@ class _HistoryRow extends StatelessWidget {
           duration: AppMotion.quick,
           curve: AppMotion.standard,
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 7),
+            padding: const EdgeInsets.only(bottom: 14),
             child: DecoratedBox(
               decoration: _overviewCardDecoration(),
               child: Material(
@@ -2298,64 +2553,62 @@ class _HistoryRow extends StatelessWidget {
 
 class _MonthGrid extends StatelessWidget {
   final Set<int> runDays;
+  final DateTime month;
   final DateTime today;
+  final double rowHeight;
 
-  const _MonthGrid({required this.runDays, required this.today});
+  const _MonthGrid({
+    required this.runDays,
+    required this.month,
+    required this.today,
+    required this.rowHeight,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final first = DateTime(today.year, today.month, 1);
-    final lead = first.weekday - 1;
-    final total = _daysInMonth(today);
-    final weeks = <List<int?>>[];
-    var week = <int?>[];
-    for (int i = 0; i < lead; i++) {
-      week.add(null);
-    }
-    for (int day = 1; day <= total; day++) {
-      week.add(day);
-      if (week.length == 7) {
-        weeks.add(week);
-        week = <int?>[];
-      }
-    }
-    while (week.isNotEmpty && week.length < 7) {
-      week.add(null);
-    }
-    if (week.isNotEmpty) weeks.add(week);
-
+    final lead = month.weekday - 1;
+    final total = _daysInMonth(month);
     return Column(
       children: [
-        Row(
-          children: [
-            for (final w in _weekCn)
-              Expanded(
-                child: Center(
-                  child: Text(w, style: _txt(12, 500, _c(AppPalette.sand11))),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 3),
-        for (final wk in weeks)
-          Row(
+        SizedBox(
+          height: rowHeight,
+          child: Row(
             children: [
-              for (final day in wk) Expanded(child: _cell(day)),
+              for (final w in _weekCn)
+                Expanded(
+                  child: Center(
+                    child: Text(w, style: _txt(12, 500, _c(AppPalette.sand11))),
+                  ),
+                ),
             ],
+          ),
+        ),
+        for (var week = 0; week < 6; week++)
+          SizedBox(
+            height: rowHeight,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var column = 0; column < 7; column++)
+                  Expanded(child: _cell(week * 7 + column - lead + 1, total)),
+              ],
+            ),
           ),
       ],
     );
   }
 
-  Widget _cell(int? day) {
-    if (day == null) return const SizedBox(height: 25);
+  Widget _cell(int day, int total) {
+    if (day < 1 || day > total) return const SizedBox.shrink();
     final done = runDays.contains(day);
-    final isToday = day == today.day;
+    final isToday = month.year == today.year &&
+        month.month == today.month &&
+        day == today.day;
     return Semantics(
-      label: '${today.month}月$day日${isToday ? '，今天' : ''}${done ? '，有跑步' : ''}',
+      container: true,
+      label: '${month.month}月$day日${isToday ? '，今天' : ''}${done ? '，有跑步' : ''}',
       excludeSemantics: true,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 25),
         decoration: isToday
             ? BoxDecoration(
                 borderRadius: BorderRadius.circular(8),
@@ -2502,6 +2755,7 @@ Widget _dialogShell(BuildContext context,
   );
 }
 
+/// 通用确认浮卡，破坏性操作统一走它。
 /// 定位不可用时的说明卡：说清是哪一环卡住，并给一个能直接跳过去的口子。
 class _LocationDialog extends StatelessWidget {
   final String title;
@@ -2577,7 +2831,6 @@ class _LocationDialog extends StatelessWidget {
   }
 }
 
-/// 通用确认浮卡，破坏性操作统一走它。
 class _ConfirmDialog extends StatelessWidget {
   final String title;
   final String body;
@@ -2878,8 +3131,8 @@ class _ResultDialog extends StatelessWidget {
             _SplitBars(seconds: [for (final s in session.splits) s.seconds]),
             const SizedBox(height: 20),
             _Pill(
-                label: '保存记录图',
-                icon: DailyGlyph.share,
+                label: '保存图片到手机',
+                icon: DailyGlyph.download,
                 filled: true,
                 onTap: onSave),
           ],
@@ -2889,12 +3142,12 @@ class _ResultDialog extends StatelessWidget {
 
 class _SessionDialog extends StatelessWidget {
   final WorkoutSession session;
-  final VoidCallback onCard;
+  final VoidCallback onSave;
   final VoidCallback onDelete;
 
   const _SessionDialog({
     required this.session,
-    required this.onCard,
+    required this.onSave,
     required this.onDelete,
   });
 
@@ -2931,10 +3184,10 @@ class _SessionDialog extends StatelessWidget {
             _SplitBars(seconds: [for (final s in session.splits) s.seconds]),
             const SizedBox(height: 20),
             _Pill(
-                label: '生成记录图',
-                icon: DailyGlyph.share,
+                label: '保存图片到手机',
+                icon: DailyGlyph.download,
                 filled: true,
-                onTap: onCard),
+                onTap: onSave),
             const SizedBox(height: 8),
             _Pill(
                 label: '删除这条记录',
@@ -2943,100 +3196,6 @@ class _SessionDialog extends StatelessWidget {
                 danger: true,
                 onTap: onDelete),
           ],
-        ),
-      );
-}
-
-/* ---------------- 记录图全屏页 ---------------- */
-
-class _CardScreen extends StatefulWidget {
-  final WorkoutSession session;
-  final String dateLabel;
-  final GallerySaver gallery;
-  const _CardScreen({
-    required this.session,
-    required this.dateLabel,
-    required this.gallery,
-  });
-
-  @override
-  State<_CardScreen> createState() => _CardScreenState();
-}
-
-class _CardScreenState extends State<_CardScreen> {
-  bool _saving = false;
-  String? _message;
-
-  Future<void> _save() async {
-    setState(() {
-      _saving = true;
-      _message = null;
-    });
-    try {
-      final bytes = await renderShareCardPng(
-        widget.session,
-        dateLabel: widget.dateLabel,
-      );
-      final name =
-          'daily-run-${widget.session.startTime.year}${widget.session.startTime.month.toString().padLeft(2, '0')}${widget.session.startTime.day.toString().padLeft(2, '0')}.png';
-      final ok = await widget.gallery.savePng(bytes, name);
-      if (!mounted) return;
-      setState(() {
-        _saving = false;
-        _message = ok ? '已保存到手机相册' : '当前为预览环境，手机上使用可保存到相册';
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _saving = false;
-        _message = '保存失败，请重试';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: _c(AppPalette.sand2),
-        appBar: AppBar(
-          backgroundColor: _c(AppPalette.sand2),
-          surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            icon: const DailyIcon(DailyGlyph.back),
-            tooltip: '返回',
-            onPressed: () => Navigator.pop(context),
-          ),
-          title: Text('记录图预览', style: _txt(16, 600, _c(AppPalette.sand12))),
-        ),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  FittedBox(
-                    child: RunShareCard(
-                      session: widget.session,
-                      dateLabel: widget.dateLabel,
-                    ),
-                  ),
-                  if (_message != null) ...[
-                    const SizedBox(height: 14),
-                    Text(_message!,
-                        style: _txt(12, 500, _c(AppPalette.sand11))),
-                  ],
-                  const SizedBox(height: 16),
-                  _Pill(
-                    label: _saving ? '正在生成图片' : '保存图片到手机',
-                    icon: DailyGlyph.download,
-                    filled: true,
-                    onTap: _saving ? null : _save,
-                  ),
-                ],
-              ),
-            ),
-          ),
         ),
       );
 }

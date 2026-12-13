@@ -73,8 +73,15 @@ class TrackPoint {
   final DateTime ts;
   final double accuracyMeters;
   final double? speedMps;
+
+  /// 系统给出的速度误差。速度不可信时用它判断要不要改用位移推算。
+  final double? speedAccuracyMps;
   final int? heartRateBpm;
   final bool isPauseBoundary;
+
+  /// 这一段轨迹的起点：与上一点不连续（暂停后继续、或中间丢点太久），
+  /// 画线时要另起一笔，不能和上一点连起来。
+  final bool startsSegment;
 
   const TrackPoint({
     required this.seq,
@@ -83,8 +90,10 @@ class TrackPoint {
     required this.ts,
     required this.accuracyMeters,
     this.speedMps,
+    this.speedAccuracyMps,
     this.heartRateBpm,
     this.isPauseBoundary = false,
+    this.startsSegment = false,
   });
 }
 

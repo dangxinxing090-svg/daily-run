@@ -39,6 +39,10 @@ class AppMotion {
   static Duration get startFeedback =>
       reduce ? Duration.zero : const Duration(milliseconds: 260);
 
+  /// 有结果动作的按钮（开跑、保存）的按下反馈。
+  static Duration get actionFeedback =>
+      reduce ? Duration.zero : const Duration(milliseconds: 110);
+
   /// 动效开启时才播的循环装饰（呼吸点、启动图标）。
   static bool get decorative => !reduce;
 }
@@ -70,9 +74,9 @@ class Haptics {
   }
 }
 
-enum AppSound { start, finish, tap }
+enum AppSound { start, finish, tap, kilometer }
 
-/// 三个短音效：开跑、完成、点按。全部预加载，播完即停。
+/// 四个短音效：开跑、完成、点按、整公里提示。全部预加载，播完即停。
 /// 跟随系统静音，与其他 App 的声音混播而不是抢占。
 class SoundService {
   SoundService._();
@@ -87,6 +91,7 @@ class SoundService {
     AppSound.start: 'audio/start.wav',
     AppSound.finish: 'audio/finish.wav',
     AppSound.tap: 'audio/tap.wav',
+    AppSound.kilometer: 'audio/kilometer.wav',
   };
 
   Future<void> init() async {

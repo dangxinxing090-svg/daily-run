@@ -38,8 +38,10 @@ class TrackPointCodec {
         'ts': p.ts.millisecondsSinceEpoch,
         'acc': p.accuracyMeters,
         'speed': p.speedMps,
+        'speed_acc': p.speedAccuracyMps,
         'hr': p.heartRateBpm,
         'pause': p.isPauseBoundary ? 1 : 0,
+        'seg': p.startsSegment ? 1 : 0,
       };
 
   static TrackPoint fromMap(Map<String, dynamic> m) => TrackPoint(
@@ -49,8 +51,13 @@ class TrackPointCodec {
         ts: DateTime.fromMillisecondsSinceEpoch(m['ts'] as int),
         accuracyMeters: (m['acc'] as num).toDouble(),
         speedMps: m['speed'] == null ? null : (m['speed'] as num).toDouble(),
+        speedAccuracyMps: m['speed_acc'] == null
+            ? null
+            : (m['speed_acc'] as num).toDouble(),
         heartRateBpm: m['hr'] as int?,
         isPauseBoundary: (m['pause'] as int?) == 1,
+        // 旧库没有这个字段，读不到就按「接上一段」处理。
+        startsSegment: (m['seg'] as int?) == 1,
       );
 }
 
