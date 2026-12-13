@@ -1,0 +1,117 @@
+/* 方向 B 杂志编辑：衬线大数字做主角，暖纸底，卡片退成细线分栏 */
+
+.dir-b {
+  --bg: #fdfdfc;
+  --paper: #f9f9f8;
+  --ink: #21201c;
+  --muted: #63635e;
+  --line: #e2e1de;
+  --soft: #f1f0ef;
+  --accent: #0d74ce;
+  --accent-strong: #0090ff;
+  --accent-soft: #e6f4fe;
+  --accent-ink: #0d74ce;
+  --result: #008573;
+  --result-soft: #e0f8f3;
+  --danger: #ce2c31;
+  --danger-soft: #feebec;
+  --block: #21201c;
+  --block-ink: #fdfdfc;
+  --block-muted: #bcbbb5;
+  --r-card: 2px;
+  --r-ctl: 2px;
+  --r-chip: 2px;
+  --num: 'Instrument Serif', Georgia, serif;
+  --txt: 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --hair: 0.5px;
+}
+
+.dir-b .screen { background: var(--bg); color: var(--ink); font-family: var(--txt); }
+.dir-b .num { font-family: var(--num); font-weight: 400; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.dir-b .num-big { font-family: var(--num); font-weight: 400; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+
+.dir-b .head { padding-bottom: 12px; border-bottom: var(--hair) solid var(--ink); }
+.dir-b .head .title { font-family: var(--num); font-size: 34px; font-weight: 400; letter-spacing: -0.01em; }
+.dir-b .head .meta { color: var(--muted); font-weight: 500; letter-spacing: 0.04em; }
+
+.dir-b .card,
+.dir-b .target,
+.dir-b .cal,
+.dir-b .rec {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.dir-b .target { border-bottom: var(--hair) solid var(--line); padding: 16px 0 14px; margin-top: 0; }
+.dir-b .target .label { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; white-space: nowrap; }
+.dir-b .target .val { font-size: 36px; white-space: nowrap; display: flex; align-items: baseline; gap: 6px; }
+.dir-b .target .val .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; font-size: 13px; }
+.dir-b .target .bar { background: var(--soft); height: 2px; border-radius: 0; }
+.dir-b .target .bar i { background: var(--ink); }
+.dir-b .target .row2 { color: var(--muted); font-weight: 500; }
+.dir-b .target .row2 b { color: var(--ink); font-weight: 600; }
+
+.dir-b .ring { border: 0; background: transparent; }
+.dir-b .disc { background: var(--accent); width: 168px; height: 168px; }
+.dir-b .disc img { width: 80px; height: 82px; }
+
+.dir-b .stats { border-top: var(--hair) solid var(--ink); border-bottom: var(--hair) solid var(--line); background: transparent; margin-bottom: 16px; }
+.dir-b .stats .cell { padding: 14px 4px; }
+.dir-b .stats .cell + .cell { border-left: var(--hair) solid var(--line); }
+.dir-b .stats .k { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; }
+.dir-b .stats .k svg { color: var(--ink); }
+.dir-b .stats .v { font-size: 30px; }
+.dir-b .stats .v .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; }
+
+.dir-b .tabbar { background: var(--bg); border-top: var(--hair) solid var(--ink); }
+.dir-b .tabbar .tab { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; }
+.dir-b .tabbar .tab.on { color: var(--ink); font-weight: 600; }
+.dir-b .tabbar .tab.on .chip { background: transparent; border-bottom: 1.5px solid var(--accent); border-radius: 0; padding: 4px 10px 5px; }
+.dir-b .tabbar .tab.on svg { color: var(--accent); }
+
+/* 跑中：深色块只给计时主读数 */
+.dir-b .liveblock { background: var(--block); color: var(--block-ink); padding: 20px 18px 18px; margin-top: 16px; }
+.dir-b .liveblock .clocklabel { color: var(--block-muted); margin-top: 0; letter-spacing: 0.08em; }
+.dir-b .liveblock .duo { border-top: var(--hair) solid #3a3934; padding-top: 14px; margin-top: 16px; }
+.dir-b .liveblock .duo .m .k { color: var(--block-muted); letter-spacing: 0.06em; }
+.dir-b .liveblock .duo .m .v { font-size: 34px; }
+.dir-b .liveblock .duo .m .v .unit { color: var(--block-muted); font-family: var(--txt); }
+.dir-b .status { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; }
+.dir-b .status .dot { background: var(--result); }
+.dir-b .status b { color: var(--result); font-weight: 600; }
+
+.dir-b .map { background: #eef2ea; border-radius: 0; }
+.dir-b .map .tag { background: var(--block); color: var(--block-ink); border-radius: 0; font-weight: 600; letter-spacing: 0.04em; }
+.dir-b .map .tag .dot { background: var(--accent-strong); }
+
+.dir-b .pace { border-top: var(--hair) solid var(--line); padding-top: 12px; }
+.dir-b .pace .k { color: var(--muted); font-weight: 600; letter-spacing: 0.06em; }
+.dir-b .pace .bars i { background: var(--result); border-radius: 0; }
+
+.dir-b .quad { border-top: var(--hair) solid var(--ink); border-bottom: var(--hair) solid var(--line); background: transparent; }
+.dir-b .quad .q { padding: 12px 6px; }
+.dir-b .quad .q + .q { border-left: var(--hair) solid var(--line); }
+.dir-b .quad .q .k { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; }
+.dir-b .quad .q .v { font-size: 26px; }
+.dir-b .quad .q .v .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; }
+
+.dir-b .acts .btn { border-radius: 0; font-weight: 600; letter-spacing: 0.08em; }
+.dir-b .acts .ghost { background: transparent; border: var(--hair) solid var(--ink); color: var(--ink); }
+.dir-b .acts .fill { background: var(--ink); color: var(--bg); }
+
+.dir-b .backup { border: var(--hair) solid var(--ink); border-radius: 0; color: var(--ink); font-weight: 600; letter-spacing: 0.06em; }
+.dir-b .cal { border-top: var(--hair) solid var(--ink); border-bottom: var(--hair) solid var(--line); padding: 14px 0 12px; margin-top: 24px; }
+.dir-b .cal .calhead { font-family: var(--num); font-size: 22px; font-weight: 400; }
+.dir-b .cal .calhead .legend { color: var(--muted); font-family: var(--txt); font-weight: 500; letter-spacing: 0.04em; }
+.dir-b .cal .wd { color: var(--muted); font-weight: 500; }
+.dir-b .cal .days { gap: 2px; }
+.dir-b .cal .d { border-radius: 0; color: var(--muted); font-family: var(--num); font-size: 17px; height: 34px; }
+.dir-b .cal .d.run { background: var(--result); color: #fdfdfc; }
+.dir-b .cal .d.today { box-shadow: inset 0 -2px 0 var(--accent); color: var(--ink); }
+.dir-b .sect { color: var(--ink); font-weight: 600; letter-spacing: 0.1em; border-bottom: var(--hair) solid var(--line); padding-bottom: 8px; }
+.dir-b .rec { border-bottom: var(--hair) solid var(--line); padding: 14px 0; margin-top: 0; }
+.dir-b .rec .d1 { font-weight: 600; }
+.dir-b .rec .d2 { color: var(--muted); font-weight: 500; }
+.dir-b .rec .km { color: var(--accent-ink); font-family: var(--num); font-size: 22px; font-weight: 400; }
+.dir-b .rec .thumb { background: #eef2ea; border-radius: 0; }

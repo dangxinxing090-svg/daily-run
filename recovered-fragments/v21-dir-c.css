@@ -1,0 +1,137 @@
+/* 方向 C 仪表读数：工业感窄体数字 + 等宽标签 + 细网格，深色块做跑中仪表 */
+
+.dir-c {
+  --bg: #f9f9f8;
+  --paper: #fdfdfc;
+  --ink: #21201c;
+  --muted: #63635e;
+  --line: #dad9d6;
+  --soft: #f1f0ef;
+  --accent: #0d74ce;
+  --accent-strong: #0090ff;
+  --accent-soft: #e6f4fe;
+  --accent-ink: #0d74ce;
+  --result: #008573;
+  --result-soft: #e0f8f3;
+  --danger: #ce2c31;
+  --danger-soft: #feebec;
+  --block: #1c2024;
+  --block-ink: #fcfcfd;
+  --block-muted: #8b8d98;
+  --r-card: 10px;
+  --r-ctl: 10px;
+  --r-chip: 6px;
+  --num: 'Big Shoulders Display', 'Helvetica Neue', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --txt: 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --hair: 0.5px;
+}
+
+.dir-c .screen { background: var(--bg); color: var(--ink); font-family: var(--txt); }
+.dir-c .num { font-family: var(--num); font-weight: 600; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+.dir-c .num-big { font-family: var(--num); font-weight: 800; letter-spacing: 0.005em; font-variant-numeric: tabular-nums; }
+.dir-c .tag { font-family: var(--mono); font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; font-size: 11px; }
+
+.dir-c .head .title { font-weight: 700; letter-spacing: 0.02em; }
+.dir-c .head .meta { color: var(--muted); font-family: var(--mono); font-size: 12px; letter-spacing: 0.04em; }
+
+.dir-c .card,
+.dir-c .target,
+.dir-c .cal,
+.dir-c .rec {
+  background: var(--paper);
+  border: var(--hair) solid var(--line);
+  border-radius: var(--r-card);
+}
+
+.dir-c .target { position: relative; }
+.dir-c .target::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 14px; bottom: 14px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+}
+.dir-c .target .label { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; }
+.dir-c .target .val { font-size: 32px; }
+.dir-c .target .val .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; }
+.dir-c .target .bar { background: var(--soft); border-radius: 2px; height: 5px; }
+.dir-c .target .bar i { background: var(--accent); border-radius: 2px; }
+.dir-c .target .row2 { color: var(--muted); font-weight: 500; }
+.dir-c .target .row2 b { color: var(--ink); font-weight: 600; }
+
+.dir-c .ring { position: relative; }
+.dir-c .ring::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: var(--hair) solid var(--line);
+  background:
+    repeating-conic-gradient(from 0deg, var(--line) 0deg 0.5deg, transparent 0.5deg 6deg);
+  -webkit-mask: radial-gradient(circle, transparent 0 77px, #000 78px);
+  mask: radial-gradient(circle, transparent 0 77px, #000 78px);
+}
+.dir-c .disc { position: relative; background: var(--accent); box-shadow: 0 0 0 6px var(--accent-soft); }
+
+.dir-c .stats { background: var(--paper); border: var(--hair) solid var(--line); border-radius: var(--r-card); }
+.dir-c .stats .k { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; }
+.dir-c .stats .k svg { color: var(--accent); }
+.dir-c .stats .v { font-size: 26px; }
+.dir-c .stats .v .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; }
+
+.dir-c .tabbar { background: var(--paper); border-top: var(--hair) solid var(--line); }
+.dir-c .tabbar .tab { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; }
+.dir-c .tabbar .tab.on { color: var(--accent-ink); font-weight: 600; }
+.dir-c .tabbar .tab.on .chip { background: var(--accent-soft); border-radius: var(--r-chip); }
+
+/* 跑中：整块深色仪表 */
+.dir-c .liveblock {
+  background: var(--block);
+  color: var(--block-ink);
+  border-radius: var(--r-card);
+  padding: 16px;
+  margin-top: 14px;
+  background-image:
+    linear-gradient(to right, rgba(255,255,255,.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255,255,255,.045) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.dir-c .liveblock .clocklabel { color: var(--block-muted); margin-top: 0; font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.dir-c .liveblock .clock { font-size: 72px; }
+.dir-c .liveblock .duo { border-top: var(--hair) solid #353941; padding-top: 12px; }
+.dir-c .liveblock .duo .m .k { color: var(--block-muted); font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.dir-c .liveblock .duo .m .v .unit { color: var(--block-muted); font-family: var(--txt); }
+.dir-c .status { color: var(--muted); font-weight: 500; }
+.dir-c .status .dot { background: var(--result); }
+.dir-c .status b { color: var(--result); font-weight: 600; }
+
+.dir-c .map { border-radius: var(--r-card); background: #eef2ea; border: var(--hair) solid var(--line); }
+.dir-c .map .tag { background: var(--block); color: var(--block-ink); border-radius: var(--r-chip); font-weight: 600; letter-spacing: 0.06em; }
+.dir-c .map .tag .dot { background: var(--accent-strong); }
+
+.dir-c .pace .k { color: var(--muted); font-weight: 600; letter-spacing: 0.06em; }
+.dir-c .pace .bars i { background: var(--result); border-radius: 2px 2px 0 0; }
+
+.dir-c .quad { background: var(--paper); border: var(--hair) solid var(--line); border-radius: var(--r-card); }
+.dir-c .quad .q .k { color: var(--muted); font-weight: 500; letter-spacing: 0.06em; }
+.dir-c .quad .q .v { font-size: 24px; }
+.dir-c .quad .q .v .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; }
+
+.dir-c .acts .btn { border-radius: var(--r-ctl); font-weight: 600; letter-spacing: 0.06em; }
+.dir-c .acts .ghost { background: var(--paper); border: var(--hair) solid var(--line); color: var(--ink); }
+.dir-c .acts .fill { background: var(--accent); color: #fcfcfd; }
+
+.dir-c .backup { background: var(--paper); border: var(--hair) solid var(--line); border-radius: var(--r-chip); color: var(--accent-ink); font-weight: 600; letter-spacing: 0.06em; }
+.dir-c .cal .calhead { font-weight: 600; letter-spacing: 0.04em; }
+.dir-c .cal .calhead .legend { color: var(--muted); font-weight: 500; }
+.dir-c .cal .wd { color: var(--muted); font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; }
+.dir-c .cal .d { border-radius: var(--r-chip); color: var(--muted); font-family: var(--num); font-weight: 600; font-size: 16px; }
+.dir-c .cal .d.run { background: var(--result); color: #fcfcfd; }
+.dir-c .cal .d.today { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--ink); }
+.dir-c .sect { color: var(--muted); font-weight: 600; letter-spacing: 0.1em; }
+.dir-c .rec .d1 { font-weight: 600; }
+.dir-c .rec .d2 { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.dir-c .rec .km { color: var(--accent-ink); font-weight: 600; font-size: 17px; }
+.dir-c .rec .thumb { background: #eef2ea; border-radius: var(--r-chip); }

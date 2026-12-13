@@ -7,6 +7,7 @@ class TrackFix {
   final DateTime ts;
   final double accuracyMeters;
   final double? speedMps;
+  final double? speedAccuracyMps;
 
   /// 只有接入真实心率设备或健康平台时才有值，当前定位源不提供心率。
   final int? heartRateBpm;
@@ -17,15 +18,45 @@ class TrackFix {
     required this.ts,
     required this.accuracyMeters,
     this.speedMps,
+    this.speedAccuracyMps,
     this.heartRateBpm,
   });
+}
+
+/// 开跑前的定位检查结果。
+/// 以前只有一个布尔值，四种完全不同的原因都被报成「需要定位权限」，
+/// 用户看到权限已授予时就无从下手，所以拆开。
+enum LocationGate {
+  /// 权限与系统定位开关都正常，可以记录轨迹。
+  ready,
+
+  /// 能用，但系统只给了「大致位置」（Android 12+），轨迹会明显漂移。
+  approximate,
+
+  /// 本次拒绝，还能再次弹窗申请。
+  permissionDenied,
+
+  /// 被永久拒绝，只能去系统设置里手动打开。
+  permissionDeniedForever,
+
+  /// 系统「位置信息」总开关关着，或者机型把定位能力关掉了。
+  serviceDisabled,
+
+  /// 检查过程本身出错，原因未知。
+  unknownError,
 }
 
 abstract class LocationSource {
   /// 预览与 Web 用模拟数据，真机用设备定位。
   bool get isSimulated;
 
-  Future<bool> ensurePermission();
+  Future<LocationGate> ensurePermission();
+
+  /// 跳到系统「位置信息」设置，用于总开关关着的情况。
+  Future<void> openLocationSettings();
+
+  /// 跳到本应用的系统设置页，用于权限被永久拒绝的情况。
+  Future<void> openAppSettings();
 
   Stream<TrackFix> start();
 
@@ -41,7 +72,13 @@ class SimulatedLocationSource implements LocationSource {
   bool get isSimulated => true;
 
   @override
-  Future<bool> ensurePermission() async => true;
+  Future<LocationGate> ensurePermission() async => LocationGate.ready;
+
+  @override
+  Future<void> openLocationSettings() async {}
+
+  @override
+  Future<void> openAppSettings() async {}
 
   @override
   Stream<TrackFix> start() => Stream<TrackFix>.empty();

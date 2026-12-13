@@ -1,0 +1,103 @@
+/* 方向 A 计时牌：赛场计时牌的窄高数字 + 极小圆角 + 细描边，跑中读数落在深色块上 */
+
+.dir-a {
+  --bg: #f9f9f8;
+  --paper: #fdfdfc;
+  --ink: #21201c;
+  --muted: #63635e;
+  --line: #dad9d6;
+  --soft: #f1f0ef;
+  --accent: #0d74ce;
+  --accent-strong: #0090ff;
+  --accent-soft: #e6f4fe;
+  --accent-ink: #0d74ce;
+  --result: #008573;
+  --result-soft: #e0f8f3;
+  --danger: #ce2c31;
+  --danger-soft: #feebec;
+  --block: #1c2024;
+  --block-ink: #fcfcfd;
+  --block-muted: #b9bbc6;
+  --r-card: 4px;
+  --r-ctl: 4px;
+  --r-chip: 2px;
+  --num: 'Barlow Condensed', 'Helvetica Neue', sans-serif;
+  --txt: 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --hair: 0.5px;
+}
+
+.dir-a .screen { background: var(--bg); color: var(--ink); font-family: var(--txt); }
+.dir-a .num { font-family: var(--num); font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.dir-a .num-big { font-family: var(--num); font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+
+.dir-a .head .title { font-weight: 700; letter-spacing: -0.02em; }
+.dir-a .head .meta { color: var(--muted); font-weight: 500; }
+
+.dir-a .card,
+.dir-a .target,
+.dir-a .cal,
+.dir-a .rec {
+  background: var(--paper);
+  border: var(--hair) solid var(--line);
+  border-radius: var(--r-card);
+}
+
+.dir-a .target .label { color: var(--muted); font-weight: 500; }
+.dir-a .target .val { font-size: 30px; }
+.dir-a .target .val .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; }
+.dir-a .target .bar { background: var(--soft); border-radius: 0; }
+.dir-a .target .bar i { background: var(--accent); }
+.dir-a .target .row2 { color: var(--muted); font-weight: 500; }
+.dir-a .target .row2 b { color: var(--ink); font-weight: 600; }
+
+/* 开跑按钮：细环 + 实心圆 */
+.dir-a .ring { border: var(--hair) solid var(--line); background: var(--paper); }
+.dir-a .disc { background: var(--accent); }
+
+.dir-a .stats { background: var(--paper); border: var(--hair) solid var(--line); border-radius: var(--r-card); }
+.dir-a .stats .k { color: var(--muted); font-weight: 500; }
+.dir-a .stats .k svg { color: var(--accent); }
+.dir-a .stats .v { font-size: 24px; }
+.dir-a .stats .v .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; }
+
+.dir-a .tabbar { background: var(--paper); border-top: var(--hair) solid var(--line); }
+.dir-a .tabbar .tab { color: var(--muted); font-weight: 500; }
+.dir-a .tabbar .tab.on { color: var(--accent-ink); font-weight: 600; }
+.dir-a .tabbar .tab.on .chip { background: var(--accent-soft); border-radius: var(--r-chip); }
+
+/* 跑中：读数落在深色块 */
+.dir-a .liveblock { background: var(--block); color: var(--block-ink); border-radius: var(--r-card); padding: 16px; margin-top: 14px; }
+.dir-a .liveblock .clocklabel { color: var(--block-muted); margin-top: 0; }
+.dir-a .liveblock .duo .m .k { color: var(--block-muted); }
+.dir-a .liveblock .duo .m .v .unit { color: var(--block-muted); font-family: var(--txt); }
+.dir-a .status { color: var(--muted); font-weight: 500; }
+.dir-a .status .dot { background: var(--result); }
+.dir-a .status b { color: var(--result); font-weight: 600; }
+
+.dir-a .map { border-radius: var(--r-card); background: #eef2ea; border: var(--hair) solid var(--line); }
+.dir-a .map .tag { background: var(--paper); border: var(--hair) solid var(--line); border-radius: var(--r-chip); color: var(--accent-ink); font-weight: 600; }
+.dir-a .map .tag .dot { background: var(--accent); }
+
+.dir-a .pace .k { color: var(--muted); font-weight: 600; }
+.dir-a .pace .bars i { background: var(--result); border-radius: 1px 1px 0 0; }
+
+.dir-a .quad { background: var(--paper); border: var(--hair) solid var(--line); border-radius: var(--r-card); }
+.dir-a .quad .q .k { color: var(--muted); font-weight: 500; }
+.dir-a .quad .q .v .unit { color: var(--muted); font-family: var(--txt); font-weight: 500; }
+
+.dir-a .acts .btn { border-radius: var(--r-ctl); font-weight: 600; }
+.dir-a .acts .ghost { background: var(--paper); border: var(--hair) solid var(--line); color: var(--ink); }
+.dir-a .acts .fill { background: var(--accent); color: #fcfcfd; }
+
+.dir-a .backup { background: var(--paper); border: var(--hair) solid var(--line); border-radius: var(--r-chip); color: var(--accent-ink); font-weight: 600; }
+.dir-a .cal .calhead { font-weight: 600; }
+.dir-a .cal .calhead .legend { color: var(--muted); font-weight: 500; }
+.dir-a .cal .wd { color: var(--muted); font-weight: 500; }
+.dir-a .cal .d { border-radius: var(--r-chip); color: var(--muted); font-family: var(--num); font-weight: 500; font-size: 15px; }
+.dir-a .cal .d.run { background: var(--result); color: #fcfcfd; font-weight: 600; }
+.dir-a .cal .d.today { box-shadow: inset 0 0 0 1px var(--accent); color: var(--ink); }
+.dir-a .sect { color: var(--muted); font-weight: 600; }
+.dir-a .rec .d1 { font-weight: 600; }
+.dir-a .rec .d2 { color: var(--muted); font-weight: 500; }
+.dir-a .rec .km { color: var(--accent-ink); font-weight: 600; }
+.dir-a .rec .thumb { background: #eef2ea; border-radius: var(--r-chip); }

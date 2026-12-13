@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { width: 1400px; padding: 44px 52px; background: #f9f9f8; color: #1f211f;
+         font-family: -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif; }
+  h1 { font-size: 28px; font-weight: 600; letter-spacing: -.4px; }
+  .sub { margin-top: 10px; font-size: 13px; line-height: 1.7; color: #6f6a62; max-width: 900px; }
+  .row { margin-top: 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .card { background: #fdfdfc; border: .5px solid #dbd8d5; border-radius: 28px; padding: 24px; box-shadow: 0 10px 26px rgba(31,33,31,.04); }
+  .head { display: flex; align-items: baseline; justify-content: space-between; }
+  .no { font-size: 12px; font-weight: 600; color: #8a857c; }
+  .name { font-size: 20px; font-weight: 600; letter-spacing: -.3px; }
+  .sizes { margin-top: 22px; display: flex; align-items: flex-end; gap: 26px; }
+  .col { text-align: center; }
+  .col img { display: block; }
+  .cap { margin-top: 8px; font-size: 11px; color: #8a857c; }
+  .note { margin-top: 18px; font-size: 12px; line-height: 1.8; color: #6f6a62; }
+  .tag { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #e6f4fe; color: #0d74ce; font-size: 12px; font-weight: 600; }
+  .btnwrap { margin-top: 18px; display: flex; align-items: center; gap: 22px; }
+  .btnwrap img { border-radius: 8px; }
+  .divider { height: .5px; background: #dbd8d5; margin: 22px 0; }
+  .kicker { font-size: 12px; font-weight: 600; color: #0d74ce; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<h1>跑者图标　改成一条闭合轮廓</h1>
+<p class="sub">之前是把几笔粗线叠在一起，膝、肘、髋的接头会留下凸起和缺口。现在把整组笔画并成一个形状，凸角凹角都收圆，再抽出唯一一条闭合轮廓，App 按钮和桌面图标共用这一条线。</p>
+
+<div class="row">
+  <div class="card">
+    <div class="head"><div class="no">改之前</div><div class="name">分笔绘制</div></div>
+    <div class="sizes">
+      <div class="col"><img src="file:///tmp/old_icon.png" width="192" height="192"><div class="cap">桌面 192</div></div>
+      <div class="col"><img src="file:///tmp/old_icon.png" width="96" height="96"><div class="cap">96</div></div>
+      <div class="col"><img src="file:///tmp/old_icon.png" width="44" height="44"><div class="cap">44</div></div>
+    </div>
+    <div class="note">每一笔单独描边、各自带圆头端帽。接头处能看到台阶，膝盖和手肘是方向突变。</div>
+  </div>
+
+  <div class="card">
+    <div class="head"><div class="no">改之后</div><div class="name">闭合轮廓</div></div>
+    <div class="sizes">
+      <div class="col"><img src="file:///Users/gaozhenzhen/Desktop/每日跑步/app/build/icons/icon-1024.png" width="192" height="192"><div class="cap">桌面 192</div></div>
+      <div class="col"><img src="file:///Users/gaozhenzhen/Desktop/每日跑步/app/build/icons/icon-1024.png" width="96" height="96"><div class="cap">96</div></div>
+      <div class="col"><img src="file:///Users/gaozhenzhen/Desktop/每日跑步/app/build/icons/icon-1024.png" width="44" height="44"><div class="cap">44</div></div>
+    </div>
+    <div class="note">一条轮廓走完整个身体，膝、肘、髋都是圆弧过渡，没有接头、没有端帽、没有折点。</div>
+  </div>
+</div>
+
+<div class="divider"></div>
+<div class="kicker">App 内开跑按钮</div>
+<div class="btnwrap">
+  <img src="file:///tmp/button_crop3.png" width="290">
+  <div class="note" style="margin-top:0;max-width:420px">按钮里的跑者与桌面图标是同一份轮廓数据，白色填充，缩放时只做等比变换，不会因为线宽变化冒出新折角。</div>
+</div>
+</body>
+</html>

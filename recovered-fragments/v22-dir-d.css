@@ -1,0 +1,107 @@
+/* 方向 D 湖蓝色场：顶部一整块湖蓝，圆角卡片压在色场边界上，数字用圆润体 */
+
+/* 方向 D */
+.dir-d {
+  --field: #0d74ce;
+  --field-2: #0090ff;
+  --field-ink: #fcfcfd;
+  --field-muted: rgba(252,252,253,.72);
+  --bg: #f9f9f8;
+  --paper: #fdfdfc;
+  --ink: #21201c;
+  --muted: #63635e;
+  --line: #e2e1de;
+  --soft: #f1f0ef;
+  --accent: #0d74ce;
+  --accent-soft: #e6f4fe;
+  --accent-ink: #0d74ce;
+  --result: #008573;
+  --result-soft: #e0f8f3;
+  --danger: #ce2c31;
+  --danger-soft: #feebec;
+  --r-card: 26px;
+  --r-ctl: 20px;
+  --r-chip: 14px;
+  --num: 'Outfit', 'PingFang SC', sans-serif;
+  --txt: 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+}
+
+.dir-d .screen { background: var(--bg); color: var(--ink); font-family: var(--txt); }
+.dir-d .field { background: linear-gradient(168deg, var(--field-2) 0%, var(--field) 62%); }
+.dir-d .num { font-family: var(--num); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.dir-d .num-big { font-family: var(--num); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.025em; }
+
+.dir-d .head .title { font-weight: 700; color: var(--field-ink); letter-spacing: -0.01em; }
+.dir-d .head .meta { color: var(--field-muted); font-weight: 500; }
+
+/* 目标卡：玻璃白压在色场上 */
+.dir-d .target {
+  background: rgba(252,252,253,.18);
+  border: 0.5px solid rgba(252,252,253,.34);
+  border-radius: var(--r-card);
+  color: var(--field-ink);
+}
+.dir-d .target .label { color: var(--field-muted); font-weight: 500; }
+.dir-d .target .val .unit { color: var(--field-muted); font-weight: 500; }
+.dir-d .target .bar { background: rgba(252,252,253,.26); }
+.dir-d .target .bar i { background: var(--field-ink); }
+.dir-d .target .row2 { color: var(--field-muted); font-weight: 500; }
+.dir-d .target .row2 b { color: var(--field-ink); font-weight: 600; }
+
+/* 开跑按钮：白色圆盘 + 湖蓝跑者 */
+.dir-d .ring { background: var(--paper); box-shadow: 0 18px 40px rgba(13,116,206,.20); }
+.dir-d .disc { background: var(--accent); }
+.dir-d .disc img { filter: none; }
+
+.dir-d .stats { background: var(--paper); border-radius: var(--r-card); box-shadow: 0 10px 30px rgba(33,32,28,.07); }
+.dir-d .stats .k { color: var(--muted); font-weight: 500; }
+.dir-d .stats .k svg { color: var(--accent); }
+.dir-d .stats .v .unit { color: var(--muted); font-weight: 500; }
+
+.dir-d .tabbar { background: var(--paper); }
+.dir-d .tabbar .tab { color: var(--muted); font-weight: 500; }
+.dir-d .tabbar .tab.on { color: var(--accent-ink); font-weight: 600; }
+.dir-d .tabbar .tab.on .chip { background: var(--accent-soft); border-radius: 20px; }
+
+/* 跑中：色场里直接放白色大读数 */
+.dir-d .status { color: var(--field-muted); font-weight: 500; }
+.dir-d .status .dot { background: #fcfcfd; }
+.dir-d .status b { color: var(--field-ink); font-weight: 600; }
+.dir-d .liveblock { color: var(--field-ink); }
+.dir-d .liveblock .clocklabel { color: var(--field-muted); font-weight: 500; }
+.dir-d .liveblock .duo .m .k { color: var(--field-muted); font-weight: 500; }
+.dir-d .liveblock .duo .m .v .unit { color: var(--field-muted); font-weight: 500; }
+
+.dir-d .map { border-radius: var(--r-card); background: #eef2ea; box-shadow: 0 10px 30px rgba(33,32,28,.07); }
+.dir-d .map .tag { background: var(--paper); border-radius: 20px; color: var(--accent-ink); font-weight: 600; box-shadow: 0 4px 12px rgba(33,32,28,.10); }
+.dir-d .map .tag .dot { background: var(--accent); }
+
+.dir-d .pace .k { color: var(--muted); font-weight: 600; }
+.dir-d .pace .bars i { background: var(--result); border-radius: 4px 4px 0 0; }
+
+.dir-d .quad { background: var(--paper); border-radius: var(--r-card); box-shadow: 0 10px 30px rgba(33,32,28,.07); }
+.dir-d .quad .q .k { color: var(--muted); font-weight: 500; }
+.dir-d .quad .q .v .unit { color: var(--muted); font-weight: 500; }
+
+.dir-d .acts .btn { border-radius: var(--r-ctl); font-weight: 600; }
+.dir-d .acts .ghost { background: var(--paper); color: var(--ink); box-shadow: 0 6px 18px rgba(33,32,28,.08); }
+.dir-d .acts .fill { background: var(--accent); color: #fcfcfd; box-shadow: 0 10px 26px rgba(13,116,206,.28); }
+
+/* 记录页 */
+.dir-d .backup { background: rgba(252,252,253,.18); border: 0.5px solid rgba(252,252,253,.34); border-radius: 20px; color: var(--field-ink); font-weight: 600; }
+.dir-d .rec-stat { background: rgba(252,252,253,.18); border: 0.5px solid rgba(252,252,253,.34); border-radius: var(--r-card); color: var(--field-ink); }
+.dir-d .rec-stat .k { color: var(--field-muted); }
+.dir-d .rec-stat .v .unit { color: var(--field-muted); }
+.dir-d .cal { background: var(--paper); border-radius: var(--r-card); box-shadow: 0 10px 30px rgba(33,32,28,.07); }
+.dir-d .cal .calhead { font-weight: 600; }
+.dir-d .cal .calhead .legend { color: var(--muted); font-weight: 500; }
+.dir-d .cal .wd { color: var(--muted); font-weight: 500; }
+.dir-d .cal .d { border-radius: 12px; color: var(--muted); font-family: var(--num); font-weight: 600; font-size: 14px; }
+.dir-d .cal .d.run { background: var(--result); color: #fcfcfd; }
+.dir-d .cal .d.today { box-shadow: inset 0 0 0 2px var(--accent); color: var(--ink); }
+.dir-d .sect { color: var(--muted); font-weight: 600; }
+.dir-d .rec { background: var(--paper); border-radius: var(--r-card); box-shadow: 0 10px 30px rgba(33,32,28,.07); }
+.dir-d .rec .d1 { font-weight: 600; }
+.dir-d .rec .d2 { color: var(--muted); font-weight: 500; }
+.dir-d .rec .km { color: var(--accent-ink); font-weight: 700; }
+.dir-d .rec .thumb { background: #eef2ea; border-radius: 16px; }

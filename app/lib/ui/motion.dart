@@ -35,6 +35,10 @@ class AppMotion {
   static Duration get settle =>
       reduce ? Duration.zero : const Duration(milliseconds: 520);
 
+  /// 开跑前的反馈：按钮压下到进入跑中页之间的留白。
+  static Duration get startFeedback =>
+      reduce ? Duration.zero : const Duration(milliseconds: 260);
+
   /// 动效开启时才播的循环装饰（呼吸点、启动图标）。
   static bool get decorative => !reduce;
 }

@@ -326,21 +326,80 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _start() async {
     if (_starting || (_tracker != null && _finished == null)) return;
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _starting = true);
+    Haptics.light();
+    final feedback = Future<void>.delayed(AppMotion.startFeedback);
+
+    LocationGate gate;
     try {
-      if (!await _location.ensurePermission() || !mounted) return;
-      _beginTracking();
-      return;
+      gate = await _location.ensurePermission();
     } catch (_) {
-      // 平台无法完成定位授权时，用同一个提示让用户知道如何继续。
-    } finally {
-      if (mounted && _starting) {
-        setState(() => _starting = false);
-        messenger.showSnackBar(const SnackBar(
-          content: Text('需要定位权限才能记录轨迹', style: TextStyle(fontSize: 14)),
+      gate = LocationGate.unknownError;
+    }
+    if (!mounted) return;
+
+    if (gate == LocationGate.ready || gate == LocationGate.approximate) {
+      await feedback;
+      if (!mounted) return;
+      _beginTracking();
+      if (gate == LocationGate.approximate) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+            '系统只允许了大致位置，这次轨迹会偏粗',
+            style: TextStyle(fontSize: 14),
+          ),
         ));
       }
+      return;
+    }
+
+    setState(() => _starting = false);
+    await _explainLocation(gate);
+  }
+
+  /// 开不了跑时说清到底是哪一环卡住，并给一条能直接走通的路。
+  /// 以前四种原因共用一句「需要定位权限」，用户看到权限已授予就无从下手。
+  Future<void> _explainLocation(LocationGate gate) async {
+    final (String title, String body, String? action) = switch (gate) {
+      LocationGate.serviceDisabled => (
+          '系统定位开关没打开',
+          '每日跑步的定位权限是允许的，但手机的「位置信息」总开关关着，拿不到轨迹。'
+              '在下拉控制中心或设置里打开它，回来再点一次开始跑步。',
+          '去打开',
+        ),
+      LocationGate.permissionDeniedForever => (
+          '定位权限被拒绝',
+          '系统里每日跑步的定位权限是禁止状态，需要手动改成「仅在使用中允许」，'
+              '并确认「使用精确位置」是开着的。',
+          '去设置',
+        ),
+      LocationGate.permissionDenied => (
+          '需要定位权限',
+          '没有定位权限就没法记录轨迹。下次弹窗里请选择允许。',
+          null,
+        ),
+      _ => (
+          '暂时读不到定位状态',
+          '系统没有返回定位状态。请确认位置信息开关已打开，再点一次开始跑步。',
+          '去检查',
+        ),
+    };
+
+    final go = await showAppDialog<bool>(
+          context,
+          (_) => _LocationDialog(
+            title: title,
+            body: body,
+            actionLabel: action,
+          ),
+        ) ??
+        false;
+    if (!go || !mounted) return;
+    Haptics.light();
+    if (gate == LocationGate.permissionDeniedForever) {
+      await _location.openAppSettings();
+    } else {
+      await _location.openLocationSettings();
     }
   }
 
@@ -2441,6 +2500,81 @@ Widget _dialogShell(BuildContext context,
       ),
     ),
   );
+}
+
+/// 定位不可用时的说明卡：说清是哪一环卡住，并给一个能直接跳过去的口子。
+class _LocationDialog extends StatelessWidget {
+  final String title;
+  final String body;
+  final String? actionLabel;
+
+  const _LocationDialog({
+    required this.title,
+    required this.body,
+    required this.actionLabel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final action = actionLabel;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 340),
+          child: Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: _c(AppPalette.sand1),
+              borderRadius: BorderRadius.circular(AppRules.dialogRadius),
+              border: Border.all(
+                  width: AppRules.hairline, color: _c(AppPalette.sand6)),
+              boxShadow: [
+                BoxShadow(
+                  color: _c(AppPalette.sand12).withValues(alpha: 0.22),
+                  blurRadius: 48,
+                  offset: const Offset(0, 18),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(title, style: _txt(17, 600, _c(AppPalette.sand12))),
+                const SizedBox(height: 8),
+                Text(body,
+                    style:
+                        _txt(13, 400, _c(AppPalette.sand11)).copyWith(height: 1.6)),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _Pill(
+                        label: '知道了',
+                        filled: false,
+                        onTap: () => Navigator.pop(context, false),
+                      ),
+                    ),
+                    if (action != null) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _Pill(
+                          label: action,
+                          filled: true,
+                          onTap: () => Navigator.pop(context, true),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 通用确认浮卡，破坏性操作统一走它。

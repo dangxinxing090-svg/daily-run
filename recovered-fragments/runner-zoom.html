@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { width:1780px; padding:34px; background:#f2f2f0; display:flex; gap:22px; font-family:-apple-system,"PingFang SC",sans-serif; }
+  .wrap { position:relative; }
+  .cap { font-size:13px; color:#1f211f; margin-bottom:6px; }
+  .box { background:#0d74ce; display:flex; align-items:center; justify-content:center; }
+</style></head>
+<body>
+<div class="wrap"><div class="cap">V4 前臂前摆 3.9</div><div class="box" id="v4" style="width:520px;height:520px"></div></div>
+<div class="wrap"><div class="cap">V5 手臂前伸 3.9</div><div class="box" id="v5" style="width:520px;height:520px"></div></div>
+<div class="wrap"><div class="cap">V6 收臂贴身 3.9</div><div class="box" id="v6" style="width:520px;height:520px"></div></div>
+<script>
+const G = {
+  v4: {
+    head: [30.0, 8.6, 4.4],
+    strokes: [
+      [[28.4,12.4],[26.4,15.8],[24.2,21.0],[21.6,26.4],[29.8,29.6],[28.8,39.2]],
+      [[26.0,16.8],[32.2,22.4],[35.0,18.0]],
+      [[21.6,26.4],[14.8,31.4],[7.0,29.0]],
+    ],
+    speed: [[[4.6,13.4],[11.8,13.2]], [[3.4,19.4],[9.2,19.3]]],
+    w: 3.9, sw: 2.9
+  },
+  v5: {
+    head: [30.0, 8.6, 4.4],
+    strokes: [
+      [[28.4,12.4],[26.4,15.8],[24.2,21.0],[21.6,26.4],[29.8,29.6],[28.8,39.2]],
+      [[25.8,17.0],[33.0,19.2],[37.0,16.4]],
+      [[21.6,26.4],[14.8,31.4],[7.0,29.0]],
+    ],
+    speed: [[[4.6,13.4],[11.8,13.2]], [[3.4,19.4],[9.2,19.3]]],
+    w: 3.9, sw: 2.9
+  },
+  v6: {
+    head: [30.0, 8.6, 4.4],
+    strokes: [
+      [[28.4,12.4],[26.4,15.8],[24.2,21.0],[21.6,26.4],[29.8,29.6],[28.8,39.2]],
+      [[25.8,16.6],[31.6,17.4],[32.4,23.0]],
+      [[21.6,26.4],[14.8,31.4],[7.0,29.0]],
+    ],
+    speed: [[[4.6,13.4],[11.8,13.2]], [[3.4,19.4],[9.2,19.3]]],
+    w: 3.9, sw: 2.9
+  }
+};
+function cr(pts){
+  if(pts.length===2) return `M ${pts[0][0]} ${pts[0][1]} L ${pts[1][0]} ${pts[1][1]}`;
+  const d=[`M ${pts[0][0]} ${pts[0][1]}`];
+  for(let i=0;i<pts.length-1;i++){
+    const p0=pts[i-1]||pts[i],p1=pts[i],p2=pts[i+1],p3=pts[i+2]||p2;
+    const c1=[p1[0]+(p2[0]-p0[0])/6,p1[1]+(p2[1]-p0[1])/6];
+    const c2=[p2[0]-(p3[0]-p1[0])/6,p2[1]-(p3[1]-p1[1])/6];
+    d.push(`C ${c1[0].toFixed(2)} ${c1[1].toFixed(2)} ${c2[0].toFixed(2)} ${c2[1].toFixed(2)} ${p2[0]} ${p2[1]}`);
+  }
+  return d.join(' ');
+}
+function svg(g,px,stroke){
+  const paths=g.strokes.map(s=>`<path d="${cr(s)}" stroke-width="${g.w}" />`).join('');
+  const speed=g.speed.map(s=>`<path d="${cr(s)}" stroke-width="${g.sw}" opacity=".55" />`).join('');
+  return `<svg viewBox="0 0 48 48" width="${px}" height="${px}" fill="none" stroke="${stroke}" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(2.8 1.2)">${speed}<circle cx="${g.head[0]}" cy="${g.head[1]}" r="${g.head[2]}" fill="${stroke}" stroke="none"/>${paths}</g></svg>`;
+}
+for (const k of ['v4','v5','v6']) document.getElementById(k).innerHTML = svg(G[k], 460, '#fdfdfc');
+</script>
+</body></html>

@@ -3,8 +3,10 @@ package com.dailyrun.app
 import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.Environment
 import android.provider.CalendarContract
@@ -27,6 +29,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "daily_run/plan"
         private const val BACKUP_CHANNEL = "daily_run/backup"
+        private const val LOCATION_CHANNEL = "daily_run/location"
         private const val REQ_CALENDAR = 4101
         private const val REQ_PICK_BACKUP = 4201
     }
@@ -53,6 +56,28 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // 定位服务是否开启只看系统 LocationManager。
+        // geolocator 的同类判定在 Android 上固定走 Google Play 服务，
+        // 国产机型没有 GMS 或 Play 服务被冻结时会误报成「定位已关闭」，
+        // 导致开跑按钮被拦下，而用户看到应用权限明明是允许的。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LOCATION_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isLocationEnabled" -> {
+                        try {
+                            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                            val gps = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                            val network = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                            result.success(gps || network)
+                        } catch (e: Exception) {
+                            result.error("LOCATION_CHECK_ERROR", e.message, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
