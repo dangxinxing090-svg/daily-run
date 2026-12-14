@@ -16,6 +16,7 @@ import 'platform/workout_feedback.dart';
 import 'theme.dart';
 import 'widgets/daily_icon.dart';
 import 'widgets/run_share_card.dart';
+import 'widgets/run_start_button.dart';
 import 'widgets/runner_glyph.dart';
 import 'ui/motion.dart';
 import 'widgets/terrain.dart';
@@ -831,7 +832,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         totalKm: _totalKm,
         targetKm: _plan.targetMeters / 1000,
         todayKm: _todayKm,
-        startStatus: _starting ? '准备开跑' : '',
         onRun: _starting ? null : _start,
         onEditTarget: () => _editTarget(context),
         onSettings: _showWorkoutSettings,
@@ -1154,9 +1154,8 @@ final Animatable<double> _activityFeedbackScale = TweenSequence<double>([
 class _ActivityPulse extends CustomPainter {
   final double progress;
   final Color color;
-  final bool circular;
 
-  const _ActivityPulse(this.progress, this.color, {this.circular = false});
+  const _ActivityPulse(this.progress, this.color);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1164,172 +1163,22 @@ class _ActivityPulse extends CustomPainter {
 
     final expansion = AppMotion.standard.transform(progress);
     final opacity = (1 - progress) * .76;
-    final bounds =
-        (Offset.zero & size).inflate(expansion * (circular ? 21 : 8));
+    final bounds = (Offset.zero & size).inflate(expansion * 8);
     final fill = Paint()..color = color.withValues(alpha: opacity * .20);
     final outline = Paint()
       ..color = color.withValues(alpha: opacity)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = circular ? 2.8 : 2;
+      ..strokeWidth = 2;
 
-    if (circular) {
-      canvas.drawOval(bounds, fill);
-      canvas.drawOval(bounds, outline);
-    } else {
-      final ring =
-          RRect.fromRectAndRadius(bounds, Radius.circular(16 + expansion * 8));
-      canvas.drawRRect(ring, fill);
-      canvas.drawRRect(ring, outline);
-    }
+    final ring =
+        RRect.fromRectAndRadius(bounds, Radius.circular(16 + expansion * 8));
+    canvas.drawRRect(ring, fill);
+    canvas.drawRRect(ring, outline);
   }
 
   @override
   bool shouldRepaint(covariant _ActivityPulse oldDelegate) =>
-      progress != oldDelegate.progress ||
-      color != oldDelegate.color ||
-      circular != oldDelegate.circular;
-}
-
-/// 实心圆响应按压，双环保持居中。
-class _StartButton extends StatefulWidget {
-  final VoidCallback? onTap;
-  final double size;
-  final String label;
-
-  const _StartButton({
-    required this.onTap,
-    this.size = 226,
-    this.label = '开始跑步',
-  });
-
-  @override
-  State<_StartButton> createState() => _StartButtonState();
-}
-
-class _StartButtonState extends State<_StartButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _feedback = AnimationController(vsync: this);
-  bool _down = false;
-
-  void _tap() {
-    if (_feedback.isAnimating) return;
-    if (!AppMotion.reduce) {
-      _feedback.duration = AppMotion.startFeedback;
-      _feedback.forward(from: 0);
-    }
-    widget.onTap?.call();
-  }
-
-  @override
-  void dispose() {
-    _feedback.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final diameter = widget.size * 154 / 226;
-    final pressed = _down && widget.onTap != null;
-    final duration = AppMotion.reduce
-        ? Duration.zero
-        : Duration(milliseconds: pressed ? 90 : 150);
-    return AnimatedBuilder(
-      animation: _feedback,
-      builder: (context, child) {
-        final progress = AppMotion.reduce ? 0.0 : _feedback.value;
-        return SizedBox.square(
-          dimension: widget.size,
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: _ActivityPulse(progress, _c(AppPalette.accent),
-                        circular: true),
-                  ),
-                ),
-              ),
-              Container(
-                width: widget.size,
-                height: widget.size,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFC9DFF0)),
-                ),
-              ),
-              Container(
-                width: widget.size * 202 / 226,
-                height: widget.size * 202 / 226,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Color(AppPalette.accentSoft),
-                ),
-              ),
-              Semantics(
-                button: true,
-                enabled: widget.onTap != null,
-                label: widget.label,
-                child: Transform.scale(
-                  transformHitTests: false,
-                  scale: _feedback.isAnimating && !AppMotion.reduce
-                      ? _activityFeedbackScale.transform(progress)
-                      : pressed && !AppMotion.reduce
-                          ? .92
-                          : 1,
-                  child: AnimatedContainer(
-                    duration: duration,
-                    width: diameter,
-                    height: diameter,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          _c(pressed ? 0xFF0964BB : 0xFF0A6DCA),
-                          _c(pressed ? 0xFF0C6ABB : AppPalette.accent),
-                          const Color(0xFF125EAB),
-                        ],
-                        stops: const [0, 0.68, 1],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: _c(AppPalette.accent)
-                              .withValues(alpha: pressed ? 0.10 : 0.14),
-                          blurRadius: pressed ? 8 : 18,
-                          offset: Offset(0, pressed ? 2 : 6),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: widget.onTap == null ? null : _tap,
-                        onHighlightChanged: (pressed) {
-                          if (_down != pressed) setState(() => _down = pressed);
-                        },
-                        child: Center(
-                          child: SizedBox.square(
-                            dimension: diameter * 0.57,
-                            child: const CustomPaint(
-                              painter: RunnerPainter(color: 0xFFFFFFFF),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+      progress != oldDelegate.progress || color != oldDelegate.color;
 }
 
 Widget _liveDot(double size, int color) => Container(
@@ -1539,7 +1388,6 @@ class _WorkoutHome extends StatelessWidget {
   final double totalKm;
   final double targetKm;
   final double todayKm;
-  final String startStatus;
   final VoidCallback? onRun;
   final VoidCallback onEditTarget;
   final VoidCallback onSettings;
@@ -1551,7 +1399,6 @@ class _WorkoutHome extends StatelessWidget {
     required this.totalKm,
     required this.targetKm,
     required this.todayKm,
-    required this.startStatus,
     required this.onRun,
     required this.onEditTarget,
     required this.onSettings,
@@ -1563,7 +1410,11 @@ class _WorkoutHome extends StatelessWidget {
         final short = box.maxHeight <= 600;
         final pad = narrow ? 16.0 : 20.0;
         final gap = short ? 12.0 : 16.0;
-        final ring = short ? 176.0 : 226.0;
+        final height = MediaQuery.sizeOf(context).height;
+        final compact = height <= 700;
+        final ring = compact
+            ? math.min(box.maxWidth * .56, math.min(height * .29, 184.0))
+            : math.min(box.maxWidth * .64, math.min(height * .31, 248.0));
         return ColoredBox(
           color: _c(AppPalette.sand2),
           child: SingleChildScrollView(
@@ -1600,36 +1451,11 @@ class _WorkoutHome extends StatelessWidget {
                     _targetCard(targetKm, onEditTarget, todayKm: todayKm),
                     SizedBox(height: gap),
                     Expanded(
-                      child: ConstrainedBox(
-                        constraints:
-                            BoxConstraints(minHeight: ring + (short ? 36 : 54)),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            _StartButton(
-                              onTap: onRun,
-                              size: ring,
-                              label: startStatus.isEmpty ? '开始跑步' : startStatus,
-                            ),
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                child: Center(
-                                  child: Transform.translate(
-                                    offset: Offset(0, ring / 2 + 11),
-                                    child: Semantics(
-                                      liveRegion: true,
-                                      child: Text(
-                                        startStatus,
-                                        textAlign: TextAlign.center,
-                                        style: _txt(
-                                            12, 500, _c(AppPalette.sand11)),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                      child: Center(
+                        child: RunStartButton(
+                          onTap: onRun,
+                          diameter: ring,
+                          compact: compact,
                         ),
                       ),
                     ),
