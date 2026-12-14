@@ -18,6 +18,7 @@ enum DailyGlyph {
   trash,
   energy,
   back,
+  settings,
 }
 
 /// 湖蓝留白原型的线性图标。24 网格、1.5 描边、圆端圆角。
@@ -72,6 +73,26 @@ class _DailyIconPainter extends CustomPainter {
       case DailyGlyph.back:
         line(14, 6, 8, 12);
         line(8, 12, 14, 18);
+      case DailyGlyph.settings:
+        dot(12, 12, 3);
+        for (var tooth = 0; tooth < 8; tooth++) {
+          final angle = tooth * math.pi / 4;
+          for (final (radius, rotation) in [
+            (7.2, -.24),
+            (9.3, -.15),
+            (9.3, .15),
+            (7.2, .24)
+          ]) {
+            final x = 12 + radius * math.cos(angle + rotation);
+            final y = 12 + radius * math.sin(angle + rotation);
+            if (tooth == 0 && rotation == -.24) {
+              p.moveTo(x, y);
+            } else {
+              p.lineTo(x, y);
+            }
+          }
+        }
+        p.close();
       case DailyGlyph.calendar:
         box(3.5, 5, 17, 15.5, 2.5);
         line(3.5, 10, 20.5, 10);

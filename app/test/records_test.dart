@@ -17,6 +17,32 @@ void main() {
   final t0 = DateTime(2026, 11, 20, 19, 30);
   final t1 = DateTime(2026, 11, 17, 19, 30);
 
+  test('按运动开始日期汇总，同一天的两次运动各计一次', () {
+    final history = [
+      WorkoutSession(id: 'morning', startTime: t0, distanceMeters: 2200),
+      WorkoutSession(
+        id: 'evening',
+        startTime: DateTime(2026, 11, 20, 22),
+        distanceMeters: 3100,
+      ),
+      WorkoutSession(id: 'earlier', startTime: t1, distanceMeters: 4050),
+      WorkoutSession(
+        id: 'last-year',
+        startTime: DateTime(2025, 11, 20),
+        distanceMeters: 8000,
+      ),
+      WorkoutSession(
+        id: 'next-month',
+        startTime: DateTime(2026, 12),
+        distanceMeters: 4500,
+      ),
+    ];
+
+    expect(history.onDay(t0).distanceMeters, 5300);
+    expect(history.inMonth(t0), hasLength(3));
+    expect(history.inMonth(t0).distanceMeters, 9350);
+  });
+
   test('删除一次跑步会连带删掉引用它的打卡，其余记录不动', () async {
     final repo = InMemoryRepository();
     await repo.saveSession(WorkoutSession(id: 's-1', startTime: t0));

@@ -16,6 +16,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.TimeZone
 
@@ -54,6 +55,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var workoutFeedback: WorkoutFeedback? = null
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        WorkoutLocationService.onFixAvailable = null
+        workoutFeedback?.close()
+        workoutFeedback = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -74,6 +84,41 @@ class MainActivity : FlutterActivity() {
                             result.error("LOCATION_CHECK_ERROR", e.message, null)
                         }
                     }
+                    "startWorkout" -> WorkoutLocationService.start(applicationContext) { error ->
+                        if (error == null) result.success(null)
+                        else result.error("WORKOUT_LOCATION", error, null)
+                    }
+                    "stopWorkout" -> {
+                        WorkoutLocationService.stop()
+                        result.success(null)
+                    }
+                    "drainWorkoutFixes" -> result.success(WorkoutLocationService.drain())
+                    else -> result.notImplemented()
+                }
+            }
+
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        EventChannel(messenger, "daily_run/workout_fixes")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    WorkoutLocationService.onFixAvailable = { events.success(null) }
+                    events.success(null)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    WorkoutLocationService.onFixAvailable = null
+                }
+            })
+
+        val feedback = WorkoutFeedback(applicationContext).also { workoutFeedback = it }
+        MethodChannel(messenger, "daily_run/workout_feedback")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "speak" -> {
+                        val message = call.arguments as? String
+                        if (message == null) result.success(false) else feedback.speak(message, result)
+                    }
+                    "vibrate" -> result.success(feedback.vibrate())
                     else -> result.notImplemented()
                 }
             }

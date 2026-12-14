@@ -22,6 +22,7 @@ TrackProjection projectTrack(
   List<TrackPoint> points,
   Size size, {
   double pad = 18,
+  bool preserveAspectRatio = false,
 }) {
   if (points.length < 2) {
     return const TrackProjection(points: [], start: null, end: null);
@@ -35,6 +36,24 @@ TrackProjection projectTrack(
     maxLat = math.max(maxLat, p.lat);
     minLng = math.min(minLng, p.lng);
     maxLng = math.max(maxLng, p.lng);
+  }
+  if (preserveAspectRatio) {
+    final midLatitude = (minLat + maxLat) / 2;
+    final longitudeScale = math.cos(midLatitude * math.pi / 180).abs();
+    final width = (maxLng - minLng) * longitudeScale;
+    final height = maxLat - minLat;
+    final span = math.max(
+        width / (size.width - pad * 2), height / (size.height - pad * 2));
+    final scale = span > 0 ? 1 / span : 0.0;
+    final topLeft =
+        size.center(Offset.zero) - Offset(width, height) * (scale / 2);
+    final offsets = [
+      for (final p in points)
+        topLeft +
+            Offset((p.lng - minLng) * longitudeScale, maxLat - p.lat) * scale,
+    ];
+    return TrackProjection(
+        points: offsets, start: offsets.first, end: offsets.last);
   }
   final dx = (maxLng - minLng).abs() < 1e-9 ? 1.0 : maxLng - minLng;
   final dy = (maxLat - minLat).abs() < 1e-9 ? 1.0 : maxLat - minLat;

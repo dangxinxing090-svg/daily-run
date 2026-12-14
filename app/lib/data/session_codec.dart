@@ -38,10 +38,10 @@ class TrackPointCodec {
         'ts': p.ts.millisecondsSinceEpoch,
         'acc': p.accuracyMeters,
         'speed': p.speedMps,
-        'speed_acc': p.speedAccuracyMps,
+        if (p.speedAccuracyMps != null) 'speed_acc': p.speedAccuracyMps,
         'hr': p.heartRateBpm,
         'pause': p.isPauseBoundary ? 1 : 0,
-        'seg': p.startsSegment ? 1 : 0,
+        if (p.startsSegment) 'segment_start': 1,
       };
 
   static TrackPoint fromMap(Map<String, dynamic> m) => TrackPoint(
@@ -50,14 +50,12 @@ class TrackPointCodec {
         lng: (m['lng'] as num).toDouble(),
         ts: DateTime.fromMillisecondsSinceEpoch(m['ts'] as int),
         accuracyMeters: (m['acc'] as num).toDouble(),
-        speedMps: m['speed'] == null ? null : (m['speed'] as num).toDouble(),
-        speedAccuracyMps: m['speed_acc'] == null
-            ? null
-            : (m['speed_acc'] as num).toDouble(),
+        speedMps: (m['speed'] as num?)?.toDouble(),
+        speedAccuracyMps: (m['speed_acc'] as num?)?.toDouble(),
         heartRateBpm: m['hr'] as int?,
         isPauseBoundary: (m['pause'] as int?) == 1,
-        // 旧库没有这个字段，读不到就按「接上一段」处理。
-        startsSegment: (m['seg'] as int?) == 1,
+        // 12 月 13 日的恢复版将分段标记写作 seg。
+        startsSegment: (m['segment_start'] ?? m['seg']) == 1,
       );
 }
 
@@ -88,8 +86,8 @@ class WorkoutSessionCodec {
         'calories': s.calories,
         'points': jsonEncode(s.points.map(TrackPointCodec.toMap).toList()),
         'splits': jsonEncode(s.splits.map(SplitCodec.toMap).toList()),
-        'paused_ms': jsonEncode(
-            s.pausedIntervals.map((d) => d.inMilliseconds).toList()),
+        'paused_ms':
+            jsonEncode(s.pausedIntervals.map((d) => d.inMilliseconds).toList()),
       };
 
   static WorkoutSession fromMap(Map<String, dynamic> m) {
@@ -113,9 +111,8 @@ class WorkoutSessionCodec {
       splits: rawSplits
           .map((e) => SplitCodec.fromMap(Map<String, dynamic>.from(e as Map)))
           .toList(),
-      pausedIntervals: rawPaused
-          .map((e) => Duration(milliseconds: e as int))
-          .toList(),
+      pausedIntervals:
+          rawPaused.map((e) => Duration(milliseconds: e as int)).toList(),
     );
   }
 }

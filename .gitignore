@@ -20,3 +20,8 @@ app/coverage/
 
 # 从云端下载回来的安装包
 dist/
+/*.apk
+
+# 个人版语音素材仅保存在本机
+/app/assets/audio/kilometer_voice.mp3
+/app/assets/audio/kilometer_voice.json

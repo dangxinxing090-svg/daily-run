@@ -1,6 +1,9 @@
 import Flutter
 import UIKit
 import EventKit
+import AVFoundation
+import AudioToolbox
+import CoreHaptics
 
 /**
  * 日历与提醒桥接。
@@ -11,6 +14,8 @@ import EventKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let eventStore = EKEventStore()
+  private let workoutSpeech = AVSpeechSynthesizer()
+  private var workoutHaptics: CHHapticEngine?
   private let channelName = "daily_run/plan"
 
   override func application(
@@ -67,6 +72,63 @@ import EventKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let feedback = FlutterMethodChannel(
+      name: "daily_run/workout_feedback",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    feedback.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(false); return }
+      switch call.method {
+      case "speak":
+        let preferred = AVSpeechSynthesisVoice.speechVoices().first {
+          $0.language == "zh-CN" && ["tingting", "ting-ting", "婷婷"].contains($0.name.lowercased())
+        }
+        guard let text = call.arguments as? String,
+              let voice = preferred ?? AVSpeechSynthesisVoice(language: "zh-CN") else {
+          result(false)
+          return
+        }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = voice
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        if #available(iOS 13.0, *) {
+          self.workoutSpeech.usesApplicationAudioSession = false
+        }
+        self.workoutSpeech.speak(utterance)
+        result(true)
+      case "vibrate":
+        self.vibrateForKilometer()
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func vibrateForKilometer() {
+    if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+      do {
+        let engine = try workoutHaptics ?? CHHapticEngine()
+        workoutHaptics = engine
+        engine.isAutoShutdownEnabled = true
+        try engine.start()
+        let event = CHHapticEvent(
+          eventType: .hapticContinuous,
+          parameters: [
+            CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.75),
+            CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.45),
+          ],
+          relativeTime: 0,
+          duration: 0.33
+        )
+        let pattern = try CHHapticPattern(events: [event], parameters: [])
+        try engine.makePlayer(with: pattern).start(atTime: CHHapticTimeImmediate)
+        return
+      } catch {
+        workoutHaptics = nil
+      }
+    }
+    AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
   }
 
   private func requestCalendarAccess() async throws -> Bool {

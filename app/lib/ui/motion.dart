@@ -19,6 +19,10 @@ class AppMotion {
 
   static Duration get press =>
       reduce ? Duration.zero : const Duration(milliseconds: 120);
+  static Duration get actionFeedback =>
+      reduce ? Duration.zero : const Duration(milliseconds: 420);
+  static Duration get startFeedback =>
+      reduce ? Duration.zero : const Duration(milliseconds: 510);
   static Duration get quick =>
       reduce ? Duration.zero : const Duration(milliseconds: 180);
 
@@ -27,21 +31,13 @@ class AppMotion {
       reduce ? Duration.zero : const Duration(milliseconds: 110);
 
   static Duration get runTransition =>
-      reduce ? Duration.zero : const Duration(milliseconds: 160);
+      reduce ? Duration.zero : const Duration(milliseconds: 300);
   static Duration get base =>
       reduce ? Duration.zero : const Duration(milliseconds: 240);
   static Duration get enter =>
       reduce ? Duration.zero : const Duration(milliseconds: 320);
   static Duration get settle =>
       reduce ? Duration.zero : const Duration(milliseconds: 520);
-
-  /// 开跑前的反馈：按钮压下到进入跑中页之间的留白。
-  static Duration get startFeedback =>
-      reduce ? Duration.zero : const Duration(milliseconds: 260);
-
-  /// 有结果动作的按钮（开跑、保存）的按下反馈。
-  static Duration get actionFeedback =>
-      reduce ? Duration.zero : const Duration(milliseconds: 110);
 
   /// 动效开启时才播的循环装饰（呼吸点、启动图标）。
   static bool get decorative => !reduce;
@@ -74,9 +70,9 @@ class Haptics {
   }
 }
 
-enum AppSound { start, finish, tap, kilometer }
+enum AppSound { finish, tap, kilometer, kilometerVoice }
 
-/// 四个短音效：开跑、完成、点按、整公里提示。全部预加载，播完即停。
+/// 完成和点按音效。全部预加载，播完即停。
 /// 跟随系统静音，与其他 App 的声音混播而不是抢占。
 class SoundService {
   SoundService._();
@@ -88,7 +84,6 @@ class SoundService {
   bool _ready = false;
 
   static const Map<AppSound, String> _assets = <AppSound, String>{
-    AppSound.start: 'audio/start.wav',
     AppSound.finish: 'audio/finish.wav',
     AppSound.tap: 'audio/tap.wav',
     AppSound.kilometer: 'audio/kilometer.wav',
@@ -124,6 +119,21 @@ class SoundService {
       await player.setVolume(volume);
       await player.resume();
     } catch (_) {}
+  }
+
+  Future<bool> playKilometerVoice(Uint8List recording) async {
+    if (!enabled) return true;
+    final player = _players.putIfAbsent(AppSound.kilometerVoice,
+        () => AudioPlayer(playerId: 'daily-run-kilometer-voice'));
+    try {
+      await player.play(BytesSource(recording, mimeType: 'audio/mpeg'));
+      // The voice bank has a constant 32 kbit/s bitrate (4 bytes/ms).
+      await Future<void>.delayed(
+          Duration(milliseconds: (recording.length / 4).ceil()));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> dispose() async {

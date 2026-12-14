@@ -6,15 +6,17 @@ import 'package:flutter/material.dart';
 
 import 'data/backup_service.dart';
 import 'data/persistence_store.dart';
+import 'domain/kilometer_progress.dart';
 import 'domain/models.dart';
 import 'domain/repository.dart';
 import 'domain/tracking.dart';
 import 'platform/gallery.dart';
 import 'platform/location_source.dart';
+import 'platform/workout_feedback.dart';
 import 'theme.dart';
 import 'widgets/daily_icon.dart';
 import 'widgets/run_share_card.dart';
-import 'widgets/runner_mark.dart';
+import 'widgets/runner_glyph.dart';
 import 'ui/motion.dart';
 import 'widgets/terrain.dart';
 
@@ -75,13 +77,22 @@ class AppShell extends StatefulWidget {
 
 enum _RunLocationStatus { acquiring, ready, weak }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  static const _reminderPreference = 'workout_kilometer_reminder';
   final PersistentRepository _repo =
       PersistentRepository(createPersistenceStore());
   late final GallerySaver _gallery = widget.gallery ?? createGallerySaver();
   late final DataBackupService _backup;
   final LocationSource _location = createLocationSource();
+  late final Stream<void>? _bufferedFixes = _location.bufferedFixes;
   StreamSubscription<TrackFix>? _fixSub;
+  StreamSubscription<void>? _bufferSub;
+  Future<void>? _readingBuffer;
+  DateTime? _captureCutoff;
+  bool _changingCapture = false;
+  WorkoutReminder _reminder = WorkoutReminder.bell;
+  KilometerProgress _kilometers = KilometerProgress();
+  Future<void> _reminderQueue = Future<void>.value();
 
   final DateTime _today = DateTime(
     DateTime.now().year,
@@ -101,8 +112,6 @@ class _AppShellState extends State<AppShell> {
   _RunLocationStatus _locationStatus = _RunLocationStatus.acquiring;
   bool _checkingLocation = false;
   int _tick = 0;
-  /// 已经响过提示音的公里数，避免同一公里重复响。
-  int _lastKm = 0;
   DateTime _simulated = DateTime.now().subtract(const Duration(minutes: 31));
   WorkoutSession? _finished;
   bool _paused = false;
@@ -114,6 +123,7 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _backup = DataBackupService(_repo);
     _bootstrap();
   }
@@ -131,6 +141,12 @@ class _AppShellState extends State<AppShell> {
         _repo.checkIns.isNotEmpty;
     await SoundService.instance.init();
     await _migrateOnce();
+    try {
+      _reminder = WorkoutReminder.fromPreference(
+          await _repo.readMeta(_reminderPreference));
+    } catch (_) {
+      // 缓存不可用时继续使用默认提醒。
+    }
     _plan = _repo.planFor(_today) ??
         Plan(
           id: 'p-${_today.year}${_today.month}${_today.day}',
@@ -180,34 +196,34 @@ class _AppShellState extends State<AppShell> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _bufferedFixes != null &&
+        !_changingCapture) {
+      final tracker = _tracker;
+      if (tracker?.status == SessionStatus.recording) {
+        unawaited(_readBufferedFixes(tracker!));
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _fixSub?.cancel();
-    _location.stop();
+    _bufferSub?.cancel();
+    unawaited(_location.stop().catchError((Object _) {}));
     super.dispose();
   }
 
-  double get _todayKm =>
-      _repo.sessions
-          .where((s) => dateOnly(s.startTime) == _today)
-          .fold<double>(0, (sum, s) => sum + s.distanceMeters) /
-      1000;
+  double get _todayKm => _repo.sessions.onDay(_today).distanceMeters / 1000;
 
-  double get _monthKm =>
-      _repo.sessions
-          .where((s) =>
-              s.startTime.year == _today.year &&
-              s.startTime.month == _today.month)
-          .fold<double>(0, (sum, s) => sum + s.distanceMeters) /
-      1000;
+  double get _monthKm => _repo.sessions.inMonth(_today).distanceMeters / 1000;
 
-  int get _monthRuns => _repo.sessions
-      .where((s) =>
-          s.startTime.year == _today.year && s.startTime.month == _today.month)
-      .length;
+  int get _monthRuns => _repo.sessions.inMonth(_today).length;
 
-  double get _totalKm =>
-      _repo.sessions.fold<double>(0, (sum, s) => sum + s.distanceMeters) / 1000;
+  double get _totalKm => _repo.sessions.distanceMeters / 1000;
 
   void _addSimulatedPoint() {
     _tick++;
@@ -230,7 +246,10 @@ class _AppShellState extends State<AppShell> {
   }
 
   void _applyFix(TrackFix fix) {
-    if (_tracker == null || _finished != null || _paused) return;
+    if (_tracker?.status != SessionStatus.recording ||
+        (_captureCutoff?.isBefore(fix.ts) ?? false)) {
+      return;
+    }
     final accepted = _tracker!.addPoint(
       lat: fix.lat,
       lng: fix.lng,
@@ -257,13 +276,64 @@ class _AppShellState extends State<AppShell> {
     if (fix.heartRateBpm != null) _heartRate = fix.heartRateBpm!;
     _elapsed = _tracker!.elapsed(_trackerNow);
     _pace = _tracker!.currentPaceSecPerKm();
+    _checkKilometers(_tracker!);
+  }
 
-    // 跨过整公里时给一声提示，跑动中不用一直看屏幕。
-    final km = _tracker!.distanceMeters ~/ 1000;
-    if (km > _lastKm) {
-      _lastKm = km;
-      if (km > 0) SoundService.instance.play(AppSound.kilometer, volume: 0.75);
+  void _checkKilometers(TrackingManager tracker) {
+    final crossed = _kilometers.advance(tracker.distanceMeters);
+    final mode = _reminder;
+    if (mode == WorkoutReminder.off || crossed.isEmpty) return;
+    final splits =
+        mode == WorkoutReminder.voice ? tracker.completedKilometers : null;
+    for (final kilometer in crossed) {
+      final splitSeconds = splits != null && kilometer <= splits.length
+          ? splits[kilometer - 1].seconds
+          : null;
+      _reminderQueue = _reminderQueue.then((_) async {
+        if (mounted && identical(tracker, _tracker)) {
+          await WorkoutFeedback.play(mode, kilometer,
+              splitSeconds: splitSeconds);
+        }
+      });
     }
+  }
+
+  Future<void> _readBufferedFixes(TrackingManager tracker) =>
+      _readingBuffer ??= _applyBufferedFixes(tracker).whenComplete(() {
+        _readingBuffer = null;
+      });
+
+  Future<void> _applyBufferedFixes(TrackingManager tracker) async {
+    try {
+      final batch = await _location.drain();
+      if (!mounted || !identical(tracker, _tracker) || batch.isEmpty) return;
+      setState(() {
+        for (final fix in batch) {
+          _applyFix(fix);
+        }
+      });
+    } catch (_) {
+      if (mounted && identical(tracker, _tracker) && !_hasFreshFix) {
+        setState(() => _locationStatus = _RunLocationStatus.weak);
+      }
+    }
+  }
+
+  Future<void> _stopCapture(TrackingManager tracker, DateTime cutoff) async {
+    _captureCutoff = cutoff;
+    _timer?.cancel();
+    await _fixSub?.cancel();
+    await _bufferSub?.cancel();
+    _fixSub = null;
+    _bufferSub = null;
+    try {
+      await _location.stop();
+    } catch (_) {
+      // 已到达 Flutter 的点仍可保存，随后尽量收齐原生缓冲。
+    }
+    await _readingBuffer;
+    if (_bufferedFixes != null) await _readBufferedFixes(tracker);
+    _captureCutoff = null;
   }
 
   /// 定位流没有按时给点时，用单次定位兜底，避免真机上只有时间在走。
@@ -293,6 +363,7 @@ class _AppShellState extends State<AppShell> {
   void _attachStreams() {
     _timer?.cancel();
     _fixSub?.cancel();
+    _bufferSub?.cancel();
     if (_location.isSimulated) {
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted || _tracker == null) return;
@@ -303,16 +374,33 @@ class _AppShellState extends State<AppShell> {
         });
       });
     } else {
-      _fixSub = _location.start().listen(
-        (fix) {
-          if (!mounted || _finished != null) return;
-          setState(() => _applyFix(fix));
-        },
-        onError: (Object error) {
-          if (!mounted || _paused || _finished != null || _hasFreshFix) return;
-          setState(() => _locationStatus = _RunLocationStatus.weak);
-        },
-      );
+      final tracker = _tracker!;
+      final buffered = _bufferedFixes;
+      if (buffered != null) {
+        _bufferSub = buffered.listen((_) {
+          if (mounted && !_changingCapture && identical(tracker, _tracker)) {
+            unawaited(_readBufferedFixes(tracker));
+          }
+        }, onError: (Object _) {
+          if (mounted && identical(tracker, _tracker) && !_hasFreshFix) {
+            setState(() => _locationStatus = _RunLocationStatus.weak);
+          }
+        });
+        unawaited(_readBufferedFixes(tracker));
+      } else {
+        _fixSub = _location.start().listen(
+          (fix) {
+            if (!mounted || _finished != null) return;
+            setState(() => _applyFix(fix));
+          },
+          onError: (Object error) {
+            if (!mounted || _paused || _finished != null || _hasFreshFix) {
+              return;
+            }
+            setState(() => _locationStatus = _RunLocationStatus.weak);
+          },
+        );
+      }
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted || _tracker == null) return;
         final fresh = _hasFreshFix;
@@ -326,7 +414,11 @@ class _AppShellState extends State<AppShell> {
           }
         });
         if (!fresh) {
-          _probeLocation();
+          if (buffered != null) {
+            unawaited(_readBufferedFixes(tracker));
+          } else {
+            unawaited(_probeLocation());
+          }
         }
       });
     }
@@ -347,9 +439,8 @@ class _AppShellState extends State<AppShell> {
     if (!mounted) return;
 
     if (gate == LocationGate.ready || gate == LocationGate.approximate) {
-      await feedback;
-      if (!mounted) return;
-      _beginTracking();
+      final started = await _beginTracking(feedback);
+      if (!mounted || !started) return;
       if (gate == LocationGate.approximate) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text(
@@ -411,23 +502,47 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  void _beginTracking() {
+  Future<bool> _activateCapture() async {
+    try {
+      await _location.activate().timeout(const Duration(seconds: 5));
+      if (mounted) return true;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('定位记录未能启动，请确认定位已开启后重试'),
+        ));
+      }
+    }
+    try {
+      await _location.stop();
+    } catch (_) {}
+    return false;
+  }
+
+  Future<bool> _beginTracking(Future<void> feedback) async {
     if (_location.isSimulated) {
       _simulated = DateTime.now().subtract(const Duration(minutes: 31));
     }
-    _tracker = TrackingManager(
+    final tracker = TrackingManager(
       sessionId: 's-${DateTime.now().millisecondsSinceEpoch}',
       planId: _plan.id,
       maxFixGap: _location.isSimulated
           ? const Duration(minutes: 2)
           : TrackingManager.fixGap,
     );
-    _tracker!.start(_trackerNow);
+    tracker.start(_trackerNow);
+    if (!await _activateCapture()) {
+      if (mounted) setState(() => _starting = false);
+      return false;
+    }
+    await feedback;
+    if (!mounted) return false;
+    _tracker = tracker;
+    _kilometers = KilometerProgress();
     _finished = null;
     _paused = false;
     _heartRate = 0;
     _tick = 0;
-    _lastKm = 0;
     _speedKmh = null;
     _lastFixAt = null;
     _locationStatus = _RunLocationStatus.acquiring;
@@ -435,20 +550,31 @@ class _AppShellState extends State<AppShell> {
       _addSimulatedPoint();
     }
     _attachStreams();
-    if (!_location.isSimulated) _probeLocation();
+    if (!_location.isSimulated && _bufferedFixes == null) _probeLocation();
     setState(() {
       _elapsed = Duration.zero;
       _pace = 0;
       _starting = false;
     });
+    return true;
   }
 
-  void _togglePause() {
-    if (_tracker == null || _tracker!.status == SessionStatus.finished) return;
+  Future<void> _togglePause() async {
+    final tracker = _tracker;
+    if (tracker == null ||
+        tracker.status == SessionStatus.finished ||
+        _changingCapture) {
+      return;
+    }
+    _changingCapture = true;
     Haptics.light();
     SoundService.instance.play(AppSound.tap, volume: 0.7);
+    final now = _trackerNow;
     if (_paused) {
-      _tracker!.resume(_trackerNow);
+      final activated = await _activateCapture();
+      _changingCapture = false;
+      if (!mounted || !activated) return;
+      tracker.resume(now);
       setState(() {
         _paused = false;
         _pace = 0;
@@ -459,37 +585,45 @@ class _AppShellState extends State<AppShell> {
       });
       _attachStreams();
     } else {
-      _timer?.cancel();
-      _fixSub?.cancel();
-      _location.stop();
-      final now = _trackerNow;
-      _tracker!.pause(now);
+      await _stopCapture(tracker, now);
+      _changingCapture = false;
+      if (!mounted) return;
+      tracker.pause(now);
+      _checkKilometers(tracker);
       _lastFixAt = null;
       setState(() {
         _paused = true;
-        _elapsed = _tracker!.elapsed(now);
+        _elapsed = tracker.elapsed(now);
       });
     }
   }
 
   Future<void> _finish() async {
-    if (_tracker == null || _tracker!.status == SessionStatus.finished) return;
+    final tracker = _tracker;
+    if (tracker == null ||
+        tracker.status == SessionStatus.finished ||
+        _changingCapture) {
+      return;
+    }
+    _changingCapture = true;
     final buttonFeedback = Future<void>.delayed(AppMotion.actionFeedback);
-    _timer?.cancel();
-    _fixSub?.cancel();
-    _location.stop();
+    var end = _trackerNow;
+    await _stopCapture(tracker, end);
+    if (!mounted) return;
     if (_location.isSimulated) {
       if (_paused) {
-        _tracker!.resume(_trackerNow);
+        tracker.resume(_trackerNow);
         _paused = false;
       }
-      while (_tracker!.distanceMeters < 5210) {
+      while (tracker.distanceMeters < 5210) {
         _addSimulatedPoint();
       }
       _simulated = _simulated.add(const Duration(seconds: 24));
+      end = _trackerNow;
     }
-    final end = _trackerNow;
-    final session = _tracker!.finish(end);
+    final session = tracker.finish(end);
+    _checkKilometers(tracker);
+    _changingCapture = false;
     setState(() => _elapsed = session.elapsed);
     await _repo.saveSession(session);
     await _persistBackup();
@@ -502,6 +636,22 @@ class _AppShellState extends State<AppShell> {
       _elapsed = session.elapsed;
       _pace = session.averagePaceSecPerKm;
     });
+  }
+
+  Future<void> _showWorkoutSettings() async {
+    final mode = await showAppDialog<WorkoutReminder>(
+        context, (_) => _WorkoutSettings(initial: _reminder),
+        fromBottom: true);
+    if (mode == null || !mounted || mode == _reminder) return;
+    try {
+      await _repo.writeMeta(_reminderPreference, mode.name);
+      if (mounted) setState(() => _reminder = mode);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('设置保存失败，请重试'),
+      ));
+    }
   }
 
   Future<void> _deleteSession(BuildContext context, WorkoutSession s) async {
@@ -594,7 +744,22 @@ class _AppShellState extends State<AppShell> {
     var saved = false;
     String message;
     try {
-      final bytes = await renderShareCardPng(session, dateLabel: _dateCn(date));
+      final history = _repo.sessions;
+      final monthSessions = history.inMonth(date);
+      final targetMeters = _repo.planFor(date)?.targetMeters ?? 0;
+      final now = DateTime.now();
+      final isCurrentMonth = date.year == now.year && date.month == now.month;
+      final bytes = await renderShareCardPng(
+        session,
+        dateLabel: _dateCn(date),
+        summary: (
+          goalReached: targetMeters > 0 &&
+              history.onDay(date).distanceMeters >= targetMeters,
+          monthLabel: isCurrentMonth ? '本月累计' : '${date.month} 月累计',
+          monthRuns: monthSessions.length,
+          monthMeters: monthSessions.distanceMeters,
+        ),
+      );
       saved =
           await _gallery.savePng(bytes, 'daily-run-${date.year}$month$day.png');
       message = saved
@@ -669,6 +834,7 @@ class _AppShellState extends State<AppShell> {
         startStatus: _starting ? '准备开跑' : '',
         onRun: _starting ? null : _start,
         onEditTarget: () => _editTarget(context),
+        onSettings: _showWorkoutSettings,
       );
     } else {
       page = _HistoryPage(
@@ -967,46 +1133,6 @@ class _Pill extends StatelessWidget {
   }
 }
 
-/// 跑者由母版 tool/assets/runner-master.png 抽出：身体与头各是一条闭合轮廓，
-/// 速度线同样是闭合轮廓。整条边缘光滑连续，没有笔画接头、端帽与折点。
-/// 图标、开跑按钮、空状态、启动页共用这一份路径。
-Path _contoursPath(List<List<double>> contours) {
-  final path = Path()..fillType = PathFillType.evenOdd;
-  for (final contour in contours) {
-    if (contour.length < 6) continue;
-    path.moveTo(contour[0], contour[1]);
-    for (int i = 2; i + 1 < contour.length; i += 2) {
-      path.lineTo(contour[i], contour[i + 1]);
-    }
-    path.close();
-  }
-  return path;
-}
-
-final Path _runnerPath = _contoursPath(runnerContours);
-final Path _dashPath = _contoursPath(runnerDashes);
-
-class _RunnerPainter extends CustomPainter {
-  final int color;
-
-  const _RunnerPainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width / 48;
-    canvas.save();
-    canvas.scale(s);
-    final ink = _c(color);
-
-    canvas.drawPath(_dashPath, Paint()..color = ink);
-    canvas.drawPath(_runnerPath, Paint()..color = ink);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _RunnerPainter old) => old.color != color;
-}
-
 final Animatable<double> _activityFeedbackScale = TweenSequence<double>([
   TweenSequenceItem(
     tween: Tween(begin: 1.0, end: .88)
@@ -1189,7 +1315,7 @@ class _StartButtonState extends State<_StartButton>
                           child: SizedBox.square(
                             dimension: diameter * 0.57,
                             child: const CustomPaint(
-                              painter: _RunnerPainter(color: 0xFFFFFFFF),
+                              painter: RunnerPainter(color: 0xFFFFFFFF),
                             ),
                           ),
                         ),
@@ -1255,7 +1381,7 @@ class _BootLoaderState extends State<_BootLoader>
                     width: 56,
                     height: 56,
                     child: CustomPaint(
-                      painter: const _RunnerPainter(color: AppPalette.accent),
+                      painter: const RunnerPainter(color: AppPalette.accent),
                     ),
                   ),
                 );
@@ -1416,6 +1542,7 @@ class _WorkoutHome extends StatelessWidget {
   final String startStatus;
   final VoidCallback? onRun;
   final VoidCallback onEditTarget;
+  final VoidCallback onSettings;
 
   const _WorkoutHome({
     required this.today,
@@ -1427,6 +1554,7 @@ class _WorkoutHome extends StatelessWidget {
     required this.startStatus,
     required this.onRun,
     required this.onEditTarget,
+    required this.onSettings,
   });
 
   @override
@@ -1450,8 +1578,7 @@ class _WorkoutHome extends StatelessWidget {
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Text(_activityLabel,
                             style: _txt(26, 700, _c(AppPalette.sand12))),
@@ -1460,6 +1587,12 @@ class _WorkoutHome extends StatelessWidget {
                           child: Text(_dateCn(today),
                               textAlign: TextAlign.end,
                               style: _txt(12, 500, _c(AppPalette.sand11))),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: '设置',
+                          onPressed: onSettings,
+                          icon: const DailyIcon(DailyGlyph.settings),
                         ),
                       ],
                     ),
@@ -1535,6 +1668,57 @@ class _WorkoutHome extends StatelessWidget {
           ),
         );
       });
+}
+
+class _WorkoutSettings extends StatefulWidget {
+  final WorkoutReminder initial;
+
+  const _WorkoutSettings({required this.initial});
+
+  @override
+  State<_WorkoutSettings> createState() => _WorkoutSettingsState();
+}
+
+class _WorkoutSettingsState extends State<_WorkoutSettings> {
+  late WorkoutReminder _selected = widget.initial;
+
+  @override
+  Widget build(BuildContext context) => _dialogShell(
+        context,
+        title: '运动设置',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('每公里提醒', style: _txt(14, 600, _c(AppPalette.sand12))),
+            const SizedBox(height: 6),
+            Material(
+              type: MaterialType.transparency,
+              child: RadioGroup<WorkoutReminder>(
+                groupValue: _selected,
+                onChanged: (value) {
+                  if (value != null) setState(() => _selected = value);
+                },
+                child: Column(
+                  children: [
+                    for (final option in WorkoutReminder.values)
+                      RadioListTile<WorkoutReminder>(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(option.label),
+                        value: option,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _Pill(
+              label: '完成',
+              filled: true,
+              onTap: () => Navigator.pop(context, _selected),
+            ),
+          ],
+        ),
+      );
 }
 
 String _overviewKmLabel(double value) =>
@@ -1839,7 +2023,7 @@ class _RunningPage extends StatelessWidget {
                         height: mapHeight,
                         child: Semantics(
                           image: true,
-                          label: '跑步轨迹',
+                          label: points.isEmpty ? '跑步轨迹' : '跑步轨迹，标有起点和当前位置',
                           child: _LiveMap(points: points),
                         ),
                       ),
@@ -2438,7 +2622,7 @@ Widget _emptyState() => Padding(
             width: 64,
             height: 64,
             child: CustomPaint(
-              painter: const _RunnerPainter(color: AppPalette.sage8),
+              painter: const RunnerPainter(color: AppPalette.sage8),
             ),
           ),
           const SizedBox(height: 12),
@@ -2798,8 +2982,8 @@ class _LocationDialog extends StatelessWidget {
                 Text(title, style: _txt(17, 600, _c(AppPalette.sand12))),
                 const SizedBox(height: 8),
                 Text(body,
-                    style:
-                        _txt(13, 400, _c(AppPalette.sand11)).copyWith(height: 1.6)),
+                    style: _txt(13, 400, _c(AppPalette.sand11))
+                        .copyWith(height: 1.6)),
                 const SizedBox(height: 16),
                 Row(
                   children: [

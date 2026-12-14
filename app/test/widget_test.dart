@@ -9,7 +9,6 @@ import 'package:daily_run/domain/tracking.dart';
 import 'package:daily_run/platform/backup_types.dart';
 import 'package:daily_run/domain/repository.dart';
 
-
 class FakeBackupStore implements BackupStore {
   String? raw;
   bool wrote = false;
@@ -77,10 +76,8 @@ void main() {
   group('自动打卡', () {
     test('达到目标 80% 才自动打卡', () {
       final svc = CheckInService();
-      final ok = WorkoutSession(
-          id: 'a', startTime: t0, distanceMeters: 4210);
-      final no = WorkoutSession(
-          id: 'b', startTime: t0, distanceMeters: 3900);
+      final ok = WorkoutSession(id: 'a', startTime: t0, distanceMeters: 4210);
+      final no = WorkoutSession(id: 'b', startTime: t0, distanceMeters: 3900);
       expect(svc.shouldAutoCheckIn(ok, plan()), isTrue);
       expect(svc.shouldAutoCheckIn(no, plan()), isFalse);
       expect(svc.auto(ok, t0).source, CheckInSource.auto);
@@ -148,48 +145,39 @@ void main() {
   });
 
   group('运动状态机', () {
-    test('城市定位精度也能累计距离', () {
-      final m = TrackingManager(sessionId: 'accuracy');
-      m.start(t0);
-      expect(
-        m.addPoint(
-          lat: 39.9,
-          lng: 116.3,
-          ts: t0,
-          accuracyMeters: 60,
-        ),
-        isTrue,
-      );
-      expect(
-        m.addPoint(
-          lat: 39.9009,
-          lng: 116.3,
-          ts: t0.add(const Duration(seconds: 35)),
-          accuracyMeters: 60,
-        ),
-        isTrue,
-      );
-      expect(m.distanceMeters, greaterThan(80));
+    test('城市定位精度差时，用连续同向的定位确认距离', () {
+      final m = TrackingManager(sessionId: 'accuracy')..start(t0);
+      for (var i = 0; i <= 7; i++) {
+        expect(
+          m.addPoint(
+            lat: 39.9 + i * .00015,
+            lng: 116.3,
+            ts: t0.add(Duration(seconds: i * 6)),
+            accuracyMeters: 60,
+          ),
+          isTrue,
+        );
+      }
+      final session = m.finish(t0.add(const Duration(seconds: 42)));
+      expect(session.distanceMeters, closeTo(117, 2));
     });
 
-    test('暂停时长不计入，异常点被丢弃', () {
-      final m = TrackingManager(sessionId: 's1');
-      m.start(t0);
-      m.addPoint(lat: 39.9, lng: 116.3, ts: t0);
-      m.addPoint(
-          lat: 39.9009,
-          lng: 116.3,
-          ts: t0.add(const Duration(seconds: 60)));
-      m.pause(t0.add(const Duration(seconds: 60)));
-      m.resume(t0.add(const Duration(seconds: 180)));
-      m.addPoint(
-          lat: 39.9018,
-          lng: 116.3,
-          ts: t0.add(const Duration(seconds: 240)));
-      final s = m.finish(t0.add(const Duration(seconds: 240)));
-      expect(s.elapsed.inSeconds, 120);
+    test('暂停时长与暂停期间的位移都不计入', () {
+      final m = TrackingManager(sessionId: 'pause')..start(t0);
+      void point(double lat, int seconds) => m.addPoint(
+          lat: lat, lng: 116.3, ts: t0.add(Duration(seconds: seconds)));
+      point(39.9, 0);
+      point(39.90009, 4);
+      point(39.90018, 8);
+      m.pause(t0.add(const Duration(seconds: 8)));
+      m.resume(t0.add(const Duration(seconds: 128)));
+      point(39.9018, 128);
+      point(39.90189, 132);
+      point(39.90198, 136);
+      final s = m.finish(t0.add(const Duration(seconds: 136)));
+      expect(s.elapsed.inSeconds, 16);
       expect(s.pausedIntervals.single.inSeconds, 120);
-      expect(s.distanceMeters, greaterThan(190));
+      expect(s.distanceMeters, closeTo(40, 1));
     });
   });
 }

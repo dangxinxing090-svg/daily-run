@@ -2,44 +2,46 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show EventChannel, MethodChannel;
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'location_types.dart';
 
-/// Android / iOS 真机定位。
-/// 运动时启动前台服务并常驻通知，暂停或结束取消订阅后立即停止定位。
-/// 不申请 ACCESS_BACKGROUND_LOCATION：前台服务已经能覆盖锁屏记录，
-/// 也避免应用市场对后台定位的额外审查。
+/// Android 由原生前台服务采集，iOS 继续使用 Core Location 定位流。
 class DeviceLocationSource implements LocationSource {
   static const MethodChannel _channel = MethodChannel('daily_run/location');
+  static const EventChannel _events = EventChannel('daily_run/workout_fixes');
+  bool get _android => defaultTargetPlatform == TargetPlatform.android;
 
   @override
   bool get isSimulated => false;
 
-  LocationSettings get _settings {
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
-      return AppleSettings(
-        accuracy: LocationAccuracy.high,
-        activityType: ActivityType.fitness,
-        distanceFilter: 3,
-        allowBackgroundLocationUpdates: false,
-      );
-    }
-    return AndroidSettings(
-      // 国内机型常没有可用的 Google Play 服务，直接走系统 LocationManager 更稳。
-      forceLocationManager: true,
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 3,
-      intervalDuration: Duration(seconds: 2),
-      foregroundNotificationConfig: ForegroundNotificationConfig(
-        notificationTitle: '正在记录运动',
-        notificationText: '每日跑步正在记录轨迹，暂停或结束后立即停止',
-        enableWakeLock: false,
-        setOngoing: true,
-      ),
-    );
+  @override
+  Stream<void>? get bufferedFixes =>
+      _android ? _events.receiveBroadcastStream().map<void>((_) {}) : null;
+
+  @override
+  Future<void> activate() async {
+    if (_android) await _channel.invokeMethod<void>('startWorkout');
+  }
+
+  @override
+  Future<List<TrackFix>> drain() async {
+    if (!_android) return const [];
+    final batch = await _channel.invokeListMethod<Object?>('drainWorkoutFixes');
+    return [
+      for (final item in batch ?? const <Object?>[])
+        if (item is Map)
+          TrackFix(
+            lat: (item['lat'] as num).toDouble(),
+            lng: (item['lng'] as num).toDouble(),
+            ts: DateTime.fromMillisecondsSinceEpoch(item['ts'] as int),
+            accuracyMeters: (item['accuracy'] as num).toDouble(),
+            speedMps: (item['speed'] as num?)?.toDouble(),
+            speedAccuracyMps: (item['speedAccuracy'] as num?)?.toDouble(),
+          ),
+    ]..sort((a, b) => a.ts.compareTo(b.ts));
   }
 
   @override
@@ -120,8 +122,14 @@ class DeviceLocationSource implements LocationSource {
   }
 
   @override
-  Stream<TrackFix> start() =>
-      Geolocator.getPositionStream(locationSettings: _settings).map(
+  Stream<TrackFix> start() => Geolocator.getPositionStream(
+        locationSettings: AppleSettings(
+          accuracy: LocationAccuracy.high,
+          activityType: ActivityType.fitness,
+          distanceFilter: 3,
+          allowBackgroundLocationUpdates: false,
+        ),
+      ).map(
         (p) => TrackFix(
           lat: p.latitude,
           lng: p.longitude,
@@ -132,9 +140,10 @@ class DeviceLocationSource implements LocationSource {
         ),
       );
 
-  /// geolocator 没有单独的停止接口，取消订阅即停止前台服务。
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async {
+    if (_android) await _channel.invokeMethod<void>('stopWorkout');
+  }
 
   @override
   Future<TrackFix?> current() async {

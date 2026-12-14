@@ -2,21 +2,6 @@
 
 class AppPalette {
   static const int teal9 = 0xFF12A594;
-
-  // 暖橙：Radix orange 全阶。分享卡用暖底，和页面的湖蓝分开，
-  // 记录卡才不像页面的截图，而像一张单独的东西。
-  static const int orange1 = 0xFFFEFCFB;
-  static const int orange2 = 0xFFFFF7ED;
-  static const int orange3 = 0xFFFFEFD6;
-  static const int orange4 = 0xFFFFDFB5;
-  static const int orange5 = 0xFFFFD19A;
-  static const int orange6 = 0xFFFFC182;
-  static const int orange7 = 0xFFF5AE73;
-  static const int orange8 = 0xFFEC9455;
-  static const int orange9 = 0xFFF76B15;
-  static const int orange10 = 0xFFEF5F00;
-  static const int orange11 = 0xFFCC4E00;
-  static const int orange12 = 0xFF582D1D;
   static const int slate1 = 0xFFFCFCFD;
   static const int slate6 = 0xFFD9D9E0;
   static const int slate7 = 0xFFCDCED6;

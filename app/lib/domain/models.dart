@@ -2,7 +2,9 @@
 // 对应 产品架构.md 的 7 张实体，坐标统一 GCJ-02
 
 enum PlanStatus { pending, inProgress, done, skipped }
+
 enum SessionStatus { idle, recording, paused, finished }
+
 enum CheckInSource { auto, manual }
 
 DateTime dateOnly(DateTime t) => DateTime(t.year, t.month, t.day);
@@ -73,14 +75,9 @@ class TrackPoint {
   final DateTime ts;
   final double accuracyMeters;
   final double? speedMps;
-
-  /// 系统给出的速度误差。速度不可信时用它判断要不要改用位移推算。
   final double? speedAccuracyMps;
   final int? heartRateBpm;
   final bool isPauseBoundary;
-
-  /// 这一段轨迹的起点：与上一点不连续（暂停后继续、或中间丢点太久），
-  /// 画线时要另起一笔，不能和上一点连起来。
   final bool startsSegment;
 
   const TrackPoint({
@@ -143,9 +140,8 @@ class WorkoutSession {
         splits = splits ?? <Split>[],
         pausedIntervals = pausedIntervals ?? <Duration>[];
 
-  double get averagePaceSecPerKm => distanceMeters <= 0
-      ? 0
-      : elapsed.inSeconds / (distanceMeters / 1000);
+  double get averagePaceSecPerKm =>
+      distanceMeters <= 0 ? 0 : elapsed.inSeconds / (distanceMeters / 1000);
 
   String get averagePaceLabel {
     final s = averagePaceSecPerKm.round();
@@ -161,6 +157,20 @@ class WorkoutSession {
     if (values.isEmpty) return null;
     return (values.reduce((a, b) => a + b) / values.length).round();
   }
+}
+
+extension WorkoutHistory on Iterable<WorkoutSession> {
+  Iterable<WorkoutSession> onDay(DateTime day) {
+    final date = dateOnly(day);
+    return where((session) => dateOnly(session.startTime) == date);
+  }
+
+  Iterable<WorkoutSession> inMonth(DateTime date) => where((session) {
+        final start = session.startTime;
+        return start.year == date.year && start.month == date.month;
+      });
+
+  double get distanceMeters => fold(0.0, (sum, s) => sum + s.distanceMeters);
 }
 
 class CheckIn {

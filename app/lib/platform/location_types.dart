@@ -58,6 +58,13 @@ abstract class LocationSource {
   /// 跳到本应用的系统设置页，用于权限被永久拒绝的情况。
   Future<void> openAppSettings();
 
+  /// Android buffers fixes in its foreground service. The stream signals a
+  /// buffer change, while the caller drains and processes batches in order.
+  Stream<void>? get bufferedFixes;
+
+  Future<void> activate();
+  Future<List<TrackFix>> drain();
+
   Stream<TrackFix> start();
 
   Future<void> stop();
@@ -79,6 +86,15 @@ class SimulatedLocationSource implements LocationSource {
 
   @override
   Future<void> openAppSettings() async {}
+
+  @override
+  Stream<void>? get bufferedFixes => null;
+
+  @override
+  Future<void> activate() async {}
+
+  @override
+  Future<List<TrackFix>> drain() async => const [];
 
   @override
   Stream<TrackFix> start() => Stream<TrackFix>.empty();
