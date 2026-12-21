@@ -114,7 +114,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _checkingLocation = false;
   int _tick = 0;
   DateTime _simulated = DateTime.now().subtract(const Duration(minutes: 31));
-  WorkoutSession? _finished;
+  RunShareData? _finished;
   bool _paused = false;
   bool _starting = false;
   bool _savingImage = false;
@@ -536,7 +536,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (mounted) setState(() => _starting = false);
       return false;
     }
-    await feedback;
     if (!mounted) return false;
     _tracker = tracker;
     _kilometers = KilometerProgress();
@@ -547,16 +546,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _speedKmh = null;
     _lastFixAt = null;
     _locationStatus = _RunLocationStatus.acquiring;
+    _elapsed = Duration.zero;
+    _pace = 0;
     if (_location.isSimulated) {
       _addSimulatedPoint();
     }
     _attachStreams();
     if (!_location.isSimulated && _bufferedFixes == null) _probeLocation();
-    setState(() {
-      _elapsed = Duration.zero;
-      _pace = 0;
-      _starting = false;
-    });
+    // 先接收定位点，首页播完这次波纹后再切换画面。
+    await feedback;
+    if (!mounted) return false;
+    setState(() => _starting = false);
     return true;
   }
 
@@ -633,7 +633,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     Haptics.heavy();
     SoundService.instance.play(AppSound.finish);
     setState(() {
-      _finished = session;
+      _finished = _shareData(session);
       _elapsed = session.elapsed;
       _pace = session.averagePaceSecPerKm;
     });
@@ -727,7 +727,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     showAppDialog<void>(
       context,
       (dialogContext) => _ResultDialog(
-        session: s,
+        session: s.session,
         onSave: () {
           Navigator.pop(dialogContext);
           _saveRecordImage(s);
@@ -736,30 +736,40 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _saveRecordImage(WorkoutSession session) async {
+  RunShareData _shareData(WorkoutSession session) {
+    final date = session.startTime;
+    final history = _repo.sessions;
+    final monthSessions = history.inMonth(date);
+    final targetMeters = _repo.planFor(date)?.targetMeters ?? 0;
+    final now = DateTime.now();
+    final isCurrentMonth = date.year == now.year && date.month == now.month;
+    return (
+      session: session,
+      dateLabel: _dateCn(date),
+      summary: (
+        goalReached: targetMeters > 0 &&
+            history.onDay(date).distanceMeters >= targetMeters,
+        monthLabel: isCurrentMonth ? '本月累计' : '${date.month} 月累计',
+        monthRuns: monthSessions.length,
+        monthMeters: monthSessions.distanceMeters,
+      ),
+    );
+  }
+
+  Future<void> _saveRecordImage(RunShareData data) async {
     if (_savingImage) return;
     setState(() => _savingImage = true);
+    final session = data.session;
     final date = session.startTime;
     final day = date.day.toString().padLeft(2, '0');
     final month = date.month.toString().padLeft(2, '0');
     var saved = false;
     String message;
     try {
-      final history = _repo.sessions;
-      final monthSessions = history.inMonth(date);
-      final targetMeters = _repo.planFor(date)?.targetMeters ?? 0;
-      final now = DateTime.now();
-      final isCurrentMonth = date.year == now.year && date.month == now.month;
       final bytes = await renderShareCardPng(
         session,
-        dateLabel: _dateCn(date),
-        summary: (
-          goalReached: targetMeters > 0 &&
-              history.onDay(date).distanceMeters >= targetMeters,
-          monthLabel: isCurrentMonth ? '本月累计' : '${date.month} 月累计',
-          monthRuns: monthSessions.length,
-          monthMeters: monthSessions.distanceMeters,
-        ),
+        dateLabel: data.dateLabel,
+        summary: data.summary,
       );
       saved =
           await _gallery.savePng(bytes, 'daily-run-${date.year}$month$day.png');
@@ -773,7 +783,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     setState(() => _savingImage = false);
-    if (saved && _finished?.id == session.id) _returnToRecords();
+    if (saved && _finished?.session.id == session.id) _returnToRecords();
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -786,7 +796,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         session: s,
         onSave: () {
           Navigator.pop(dialogContext);
-          _saveRecordImage(s);
+          _saveRecordImage(_shareData(s));
         },
         onDelete: () {
           Navigator.pop(dialogContext);
@@ -802,12 +812,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return const Scaffold(body: _BootLoader());
     }
     final result = _finished;
-    final tracker = _tracker;
+    final tracker = _starting ? null : _tracker;
     final inWorkout = tracker != null;
     final Widget page;
     if (tracker != null) {
       page = _RunningPage(
-        session: result,
+        shareData: result,
         tracker: tracker,
         points: tracker.points,
         elapsed: _elapsed,
@@ -865,6 +875,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
       },
       child: Scaffold(
+        backgroundColor: result == null ? null : RunCompletionPage.background,
         body: SafeArea(
           child: Align(
             alignment: Alignment.topCenter,
@@ -889,7 +900,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _switchTab(int index) {
-    if (index == _tab) return;
+    if (_starting || index == _tab) return;
     setState(() => _tab = index);
   }
 
@@ -926,23 +937,6 @@ TextStyle _num(double size, int weight, int color) => TextStyle(
       fontFeatures: const [FontFeature.tabularFigures()],
       decoration: TextDecoration.none,
     );
-
-Widget _header(Widget left, Widget right) => SizedBox(
-      height: 28,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [left, right],
-      ),
-    );
-
-Widget _pageTitle(String text) => Text(
-      text,
-      style: _txt(20, 600, _c(AppPalette.sand12)).copyWith(letterSpacing: -0.2),
-    );
-
-Widget _pageMeta(String text) =>
-    Text(text, style: _txt(12, 500, _c(AppPalette.sand11)));
 
 Widget _card({
   required Widget child,
@@ -1412,9 +1406,11 @@ class _WorkoutHome extends StatelessWidget {
         final gap = short ? 12.0 : 16.0;
         final height = MediaQuery.sizeOf(context).height;
         final compact = height <= 700;
-        final ring = compact
+        final hitDiameter = compact
             ? math.min(box.maxWidth * .56, math.min(height * .29, 184.0))
             : math.min(box.maxWidth * .64, math.min(height * .31, 248.0));
+        final faceDiameter =
+            math.min(box.maxWidth * .48, math.min(height * .24, 184.0));
         return ColoredBox(
           color: _c(AppPalette.sand2),
           child: SingleChildScrollView(
@@ -1442,19 +1438,24 @@ class _WorkoutHome extends StatelessWidget {
                         const SizedBox(width: 4),
                         IconButton(
                           tooltip: '设置',
-                          onPressed: onSettings,
+                          onPressed: onRun == null ? null : onSettings,
                           icon: const DailyIcon(DailyGlyph.settings),
                         ),
                       ],
                     ),
                     SizedBox(height: gap),
-                    _targetCard(targetKm, onEditTarget, todayKm: todayKm),
+                    IgnorePointer(
+                      ignoring: onRun == null,
+                      child:
+                          _targetCard(targetKm, onEditTarget, todayKm: todayKm),
+                    ),
                     SizedBox(height: gap),
                     Expanded(
                       child: Center(
                         child: RunStartButton(
                           onTap: onRun,
-                          diameter: ring,
+                          hitDiameter: hitDiameter,
+                          faceDiameter: faceDiameter,
                           compact: compact,
                         ),
                       ),
@@ -1672,7 +1673,7 @@ Widget _targetCard(double targetKm, VoidCallback onEdit, {double? todayKm}) {
 /* ---------------- 运动 ---------------- */
 
 class _RunningPage extends StatelessWidget {
-  final WorkoutSession? session;
+  final RunShareData? shareData;
   final TrackingManager tracker;
   final List<TrackPoint> points;
   final Duration elapsed;
@@ -1690,7 +1691,7 @@ class _RunningPage extends StatelessWidget {
   final VoidCallback onDone;
 
   const _RunningPage({
-    required this.session,
+    required this.shareData,
     required this.tracker,
     required this.points,
     required this.elapsed,
@@ -1709,13 +1710,21 @@ class _RunningPage extends StatelessWidget {
   });
 
   bool get finishing =>
-      tracker.status == SessionStatus.finished && session == null;
+      tracker.status == SessionStatus.finished && shareData == null;
 
   @override
   Widget build(BuildContext context) {
-    final result = session;
+    final result = shareData;
     final stage = result == null ? 'live' : 'result';
-    final child = result == null ? _live(context) : _result(result);
+    final child = result == null
+        ? _live(context)
+        : RunCompletionPage(
+            data: result,
+            savingImage: savingImage,
+            onSave: onSave,
+            onSplits: onResult,
+            onDone: onDone,
+          );
     return AnimatedSwitcher(
       duration: AppMotion.runTransition,
       switchInCurve: AppMotion.emphasized,
@@ -2005,98 +2014,6 @@ class _RunningPage extends StatelessWidget {
       ],
     );
   }
-
-  Widget _result(WorkoutSession s) => LayoutBuilder(
-        builder: (context, box) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _header(
-                _pageTitle('运动完成'),
-                _iconLabel(DailyGlyph.check, '已保存',
-                    color: AppPalette.performText, weight: 600),
-              ),
-              const SizedBox(height: 16),
-              Text.rich(
-                TextSpan(
-                  text: (s.distanceMeters / 1000).toStringAsFixed(2),
-                  style: _num(48, 650, AppPalette.sand12),
-                  children: [
-                    TextSpan(
-                      text: ' km',
-                      style: _txt(14, 500, _c(AppPalette.sand11)),
-                    ),
-                  ],
-                ),
-              ),
-              _pageMeta('距离'),
-              const SizedBox(height: 16),
-              Semantics(
-                label: '跑步轨迹',
-                image: true,
-                child: SizedBox(
-                  height: (box.maxHeight - 360).clamp(132.0, 388.0),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween<double>(begin: 0, end: 1),
-                    duration: AppMotion.reduce
-                        ? Duration.zero
-                        : const Duration(milliseconds: 720),
-                    curve: AppMotion.emphasized,
-                    builder: (context, value, child) =>
-                        TerrainMap(points: s.points, progress: value),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              _StatBar(
-                cells: [
-                  _StatCell(
-                      icon: DailyGlyph.clock,
-                      label: '用时',
-                      value: _clock(s.elapsed)),
-                  _StatCell(
-                      icon: DailyGlyph.pace,
-                      label: '平均配速',
-                      value: s.averagePaceLabel),
-                  _StatCell(
-                      icon: DailyGlyph.energy,
-                      label: '估算消耗',
-                      value: '${s.calories} kcal'),
-                ],
-              ),
-              const SizedBox(height: 16),
-              _Pill(
-                label: savingImage ? '正在生成图片' : '保存图片到手机',
-                icon: DailyGlyph.download,
-                filled: true,
-                onTap: savingImage ? null : onSave,
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _Pill(
-                      label: '查看分段',
-                      icon: DailyGlyph.list,
-                      filled: false,
-                      onTap: onResult,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _Pill(
-                      label: '返回记录',
-                      filled: false,
-                      onTap: savingImage ? null : onDone,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      );
 }
 
 class _ActivityActionButton extends StatefulWidget {

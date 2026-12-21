@@ -22,7 +22,7 @@ class AppMotion {
   static Duration get actionFeedback =>
       reduce ? Duration.zero : const Duration(milliseconds: 420);
   static Duration get startFeedback =>
-      reduce ? Duration.zero : const Duration(milliseconds: 95);
+      reduce ? Duration.zero : const Duration(milliseconds: 220);
   static Duration get quick =>
       reduce ? Duration.zero : const Duration(milliseconds: 180);
 

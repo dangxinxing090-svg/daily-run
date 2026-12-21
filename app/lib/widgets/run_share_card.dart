@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../domain/models.dart';
+import 'daily_icon.dart';
 import 'terrain.dart';
 
 const _cardSize = Size(750, 1440);
@@ -23,6 +24,13 @@ typedef RunShareSummary = ({
   double monthMeters,
 });
 
+/// 结束时固定统计值，保存到相册时沿用同一份数据。
+typedef RunShareData = ({
+  WorkoutSession session,
+  String dateLabel,
+  RunShareSummary summary,
+});
+
 String _clockText(Duration d) {
   final h = d.inHours;
   final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -38,6 +46,8 @@ String _paceText(double secPerKm) {
 
 /// 屏上展示与导出 PNG 共用画布比例和画笔。
 class RunShareCard extends StatelessWidget {
+  static double get aspectRatio => _cardSize.aspectRatio;
+
   final WorkoutSession session;
   final String dateLabel;
   final RunShareSummary summary;
@@ -51,16 +61,136 @@ class RunShareCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FittedBox(
-      child: SizedBox.fromSize(
-        size: _cardSize,
-        child: CustomPaint(
-          painter: _CardPainter(
-              session: session, dateLabel: dateLabel, summary: summary),
+    final pace = _paceText(session.averagePaceSecPerKm);
+    return Semantics(
+      image: true,
+      label:
+          '每日跑步，$dateLabel，本次距离 ${(session.distanceMeters / 1000).toStringAsFixed(2)} 公里，'
+          '${summary.goalReached ? '今日目标已达成，' : ''}'
+          '跑步轨迹，用时 ${_clockText(session.elapsed)}，'
+          '${pace == '—' ? '暂无平均配速' : '平均配速 $pace 每公里'}，'
+          '${summary.monthLabel}运动 ${summary.monthRuns} 次，'
+          '跑步 ${(summary.monthMeters / 1000).toStringAsFixed(2)} 公里',
+      child: FittedBox(
+        child: SizedBox.fromSize(
+          size: _cardSize,
+          child: CustomPaint(
+            painter: _CardPainter(
+                session: session, dateLabel: dateLabel, summary: summary),
+          ),
         ),
       ),
     );
   }
+}
+
+class RunCompletionPage extends StatelessWidget {
+  static const background = Color(0xFFFFF9F1);
+
+  const RunCompletionPage({
+    super.key,
+    required this.data,
+    required this.savingImage,
+    required this.onSave,
+    required this.onSplits,
+    required this.onDone,
+  });
+
+  final RunShareData data;
+  final bool savingImage;
+  final VoidCallback? onSave;
+  final VoidCallback onSplits;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              const DailyIcon(DailyGlyph.check, color: _distanceInk, size: 24),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text('运动完成',
+                    style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                        color: _ink)),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: _mutedInk),
+                onPressed: savingImage ? null : onDone,
+                child: const Text('返回记录'),
+              ),
+            ]),
+            const SizedBox(height: 4),
+            Expanded(child: LayoutBuilder(builder: (context, box) {
+              // 矮屏允许纵向滑动图片，保存按钮始终可见。
+              final width = math.min(box.maxWidth,
+                  math.max(268.0, box.maxHeight * RunShareCard.aspectRatio));
+              return SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: box.maxHeight),
+                  child: Center(
+                      child: SizedBox(
+                    width: width,
+                    child: AspectRatio(
+                      aspectRatio: RunShareCard.aspectRatio,
+                      child: RunShareCard(
+                        session: data.session,
+                        dateLabel: data.dateLabel,
+                        summary: data.summary,
+                      ),
+                    ),
+                  )),
+                ),
+              );
+            })),
+            const SizedBox(height: 12),
+            LayoutBuilder(builder: (context, box) {
+              // 同排时主按钮占可用宽度的 2/3，预留图标、间距和内边距。
+              final saveWidth = (box.maxWidth - 10) * 2 / 3;
+              final labelWidth = MediaQuery.textScalerOf(context).scale(16) * 7;
+              final splits = OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _ink,
+                  side: const BorderSide(color: Color(0xFFE7BDA6)),
+                  minimumSize: const Size(0, 52),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                onPressed: savingImage ? null : onSplits,
+                child: const Text('查看分段'),
+              );
+              final save = FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: _distanceInk,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 52),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  textStyle: Theme.of(context)
+                      .textTheme
+                      .labelLarge
+                      ?.copyWith(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                icon: const DailyIcon(DailyGlyph.download),
+                label: Text(savingImage ? '正在生成图片' : '保存图片到手机'),
+                onPressed: savingImage ? null : onSave,
+              );
+              if (saveWidth < labelWidth + 52) {
+                return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [save, const SizedBox(height: 8), splits]);
+              }
+              return Row(children: [
+                Expanded(flex: 2, child: splits),
+                const SizedBox(width: 10),
+                Expanded(flex: 4, child: save),
+              ]);
+            }),
+          ],
+        ),
+      );
 }
 
 class _CardPainter extends CustomPainter {
